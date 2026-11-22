@@ -10,7 +10,7 @@ from app.schemas.raw_content import RawContentCreate, RawContentRead
 from app.services.classification import process_raw_content
 from app.services.ingestion import ingest_raw_content
 from app.services import classification
-from app.services.processing import awaiting_classification, get_processing_session_factory, process_raw_ids
+from app.services.processing import get_processing_session_factory, pending_raw_ids, process_raw_ids
 
 router = APIRouter(prefix="/ingest", tags=["ingest"])
 
@@ -28,14 +28,7 @@ async def process_pending(
 ):
     if classification.get_classifier() is None:
         raise HTTPException(status_code=503, detail="NVIDIA_API_KEY is not configured")
-    ids = list(
-        await db.scalars(
-            select(RawContent.id)
-            .where(*awaiting_classification())
-            .order_by(RawContent.id)
-            .limit(limit)
-        )
-    )
+    ids = await pending_raw_ids(db, limit)
     background_tasks.add_task(process_raw_ids, ids, session_factory)
     return {"queued": len(ids), "raw_ids": ids} if include_ids else {"queued": len(ids)}
 

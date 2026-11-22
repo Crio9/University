@@ -23,7 +23,6 @@ const formats = {
   unknown: "Формат уточняется",
 };
 let registering = false,
-  universities = [],
   legacyInterestIds = [],
   view = "personalized",
   profileReturnView = "all",
@@ -115,54 +114,16 @@ function checks(id, entries, selected) {
     }),
   );
 }
-function fillGroups(selected) {
-  const university = universities.find((item) => item.id === Number(form.university.value));
-  const groups = (university?.faculties || []).flatMap((faculty) =>
-    faculty.programs.flatMap((program) => program.groups.map((group) => ({
-      id: group.id, name: group.name, context: faculty.name + ", " + program.name,
-    }))),
-  );
-  const names = new Map();
-  for (const group of groups) names.set(group.name, (names.get(group.name) || 0) + 1);
-  groups.sort((first, second) => first.name.localeCompare(second.name, "ru") || first.id - second.id);
-  form.group.replaceChildren(
-    new Option("Выберите группу", ""),
-    ...groups.map((group) => new Option(
-      names.get(group.name) > 1 ? group.name + " (" + group.context + ")" : group.name,
-      group.id,
-    )),
-  );
-  form.group.disabled = !groups.length;
-  $("saveProfile").disabled = !groups.length;
-  $("groupHelp").textContent = groups.length ? "Группы из демонстрационного справочника ДГТУ." :
-    (university ? "У этого университета пока нет доступных групп." : "Выберите университет, чтобы увидеть группы.");
-  if (selected && groups.some((group) => group.id === selected)) form.group.value = selected;
-}
 async function profile(user, returnView = "all") {
   const id = ++requestId;
   profileReturnView = returnView;
-  form.university.replaceChildren();
-  form.group.replaceChildren();
-  form.university.disabled = form.group.disabled = $("saveProfile").disabled = true;
-  $("groupHelp").textContent = "Загружаем университет и группы…";
+  $("saveProfile").disabled = true;
+  $("topics").replaceChildren();
   screen("profile");
   try {
-    const [tags, choices] = await Promise.all([api("/tags"), api("/universities?code=DSTU")]);
+    const tags = await api("/tags");
     if (id !== requestId) return;
-    universities = choices;
     const p = user.profile;
-    form.university.replaceChildren(
-      new Option("Выберите университет", ""),
-      ...universities.map((item) => new Option(item.name, item.id)),
-    );
-    const currentUniversity = universities.find((item) => item.name === p.university ||
-      item.faculties.some((faculty) => faculty.programs.some((program) =>
-        program.groups.some((group) => group.id === p.study_group_id))));
-    const university = currentUniversity || (universities.length === 1 ? universities[0] : null);
-    form.university.disabled = !universities.length;
-    if (university) form.university.value = university.id;
-    fillGroups(p.study_group_id);
-    if (!universities.length) $("groupHelp").textContent = "В справочнике пока нет доступных университетов.";
     const entries = Object.entries(topics).flatMap(([code, label]) =>
       tags.filter((tag) => tag.code === code).map((tag) => [tag.id, label]),
     );
@@ -176,9 +137,9 @@ async function profile(user, returnView = "all") {
       p.interest_ids || [],
     );
     checks("types", Object.entries(types), p.preferred_types || []);
+    $("saveProfile").disabled = false;
   } catch (err) {
     if (id !== requestId) return;
-    $("groupHelp").textContent = "Не удалось загрузить справочник. Вернитесь к возможностям и откройте профиль снова.";
     throw err;
   }
 }
@@ -403,15 +364,12 @@ on("profileForm", "submit", async () => {
   const interests = chosen("topics").map(Number);
   if (!interests.length) throw Error("Выберите хотя бы один интерес");
   await api("/profile/student", "PUT", {
-    university_id: Number(form.university.value),
-    study_group_id: Number(form.group.value),
     course: Number(form.course.value),
     interest_ids: [...interests, ...legacyInterestIds],
     preferred_types: chosen("types"),
   });
   if (id === requestId) await feed("personalized");
 });
-form.university.addEventListener("change", () => fillGroups());
 on("edit", "click", async () => {
   const user = await api("/profile/me");
   if (sessionStorage.token) await profile(user, view);

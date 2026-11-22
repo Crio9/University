@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: myuni-student-demo
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: feature/myuni-defense-scenarios
+    dockerCommand: sh scripts/start-hosted.sh
+    healthCheckPath: /health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: STUDENT_DEMO
+        value: 'true'
+      - key: DEBUG
+        value: 'false'
+      - key: PGSSLROOTCERT
+        value: /etc/ssl/certs/ca-certificates.crt
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: ALEMBIC_DATABASE_URL
+        sync: false

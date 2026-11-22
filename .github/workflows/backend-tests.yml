@@ -3,6 +3,7 @@ name: Backend tests
 on:
   push:
     branches:
+      - feature/myuni-defense-scenarios
       - feature/telegram-ingestion-develop
       - feature/nvidia-ai-classifier
       - codex/llm-ingestion-integration

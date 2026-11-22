@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
-from app.api import catalog_ingest
+from app.services import catalog_sync
 from app.services.telegram_source import TelegramFetchError, TelegramMessage
 from app.services.timepad_source import TimepadItem, to_raw
 from tests.test_ai_classification import valid_result
@@ -48,8 +48,8 @@ async def test_sync_isolates_source_failures_and_deduplicates_catalog(flow_env, 
     async def timepad(limit, event_ids):
         return [to_raw(item, now, False)]
 
-    monkeypatch.setattr(catalog_ingest, "fetch_channel_messages", fetch)
-    monkeypatch.setattr(catalog_ingest, "fetch_timepad", timepad)
+    monkeypatch.setattr(catalog_sync, "fetch_channel_messages", fetch)
+    monkeypatch.setattr(catalog_sync, "fetch_timepad", timepad)
     env["provider"].result = valid_result(opportunity={
         "type": "event", "title": "Митап о данных", "summary": "Доклады",
         "topics": ["AI_DATA"], "format": "onsite", "city": "Ростов-на-Дону",
@@ -95,8 +95,8 @@ async def test_timepad_timeout_and_empty_preview_are_reported_individually(flow_
     async def timepad(limit, event_ids):
         raise httpx.ConnectTimeout("timeout")
 
-    monkeypatch.setattr(catalog_ingest, "fetch_channel_messages", fetch)
-    monkeypatch.setattr(catalog_ingest, "fetch_timepad", timepad)
+    monkeypatch.setattr(catalog_sync, "fetch_channel_messages", fetch)
+    monkeypatch.setattr(catalog_sync, "fetch_timepad", timepad)
     response = await flow_env["client"].post("/api/v1/ingest/sources/sync", json={}, headers=flow_env["staff"])
     assert response.json()["timepad"]["reason"] == "timeout"
     assert response.json()["dstu_live"]["status"] == "empty"

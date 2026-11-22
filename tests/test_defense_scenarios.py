@@ -4,7 +4,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.api import catalog_ingest
+from app.services import catalog_sync
 from app.core.config import settings
 from app.models import User
 from app.schemas.auth import LoginRequest
@@ -117,8 +117,8 @@ async def test_staff_report_and_recover_pending_import_without_fetching_history(
     async def timepad(limit, event_ids):
         raise httpx.ConnectTimeout("timeout")
 
-    monkeypatch.setattr(catalog_ingest, "fetch_channel_messages", fetch)
-    monkeypatch.setattr(catalog_ingest, "fetch_timepad", timepad)
+    monkeypatch.setattr(catalog_sync, "fetch_channel_messages", fetch)
+    monkeypatch.setattr(catalog_sync, "fetch_timepad", timepad)
     monkeypatch.setattr(settings, "NVIDIA_API_KEY", "")
     for method, endpoint in (("POST", route), ("GET", status), ("POST", process)):
         assert (await client.request(method, endpoint, headers=student, json={})).status_code == 403

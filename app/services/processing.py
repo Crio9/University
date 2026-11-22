@@ -3,6 +3,9 @@
 import asyncio
 import logging
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.config import settings
 from app.db.database import AsyncSessionLocal
 from app.models import RawContent
@@ -14,6 +17,12 @@ logger = logging.getLogger(__name__)
 
 def awaiting_classification():
     return RawContent.status == RawContentStatus.PENDING.value, RawContent.opportunity_review.is_(None)
+
+
+async def pending_raw_ids(db: AsyncSession, limit: int) -> list[int]:
+    return list(await db.scalars(
+        select(RawContent.id).where(*awaiting_classification()).order_by(RawContent.id).limit(limit)
+    ))
 
 
 def get_processing_session_factory():

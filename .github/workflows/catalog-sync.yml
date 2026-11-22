@@ -1,0 +1,37 @@
+name: MyUni catalog sync
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: myuni-catalog-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Crio9/University
+          ref: feature/myuni-defense-scenarios
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Import new records and classify pending opportunities
+        env:
+          DEBUG: 'false'
+          DATABASE_URL: ${{ secrets.MYUNI_DATABASE_URL }}
+          NVIDIA_API_KEY: ${{ secrets.MYUNI_NVIDIA_API_KEY }}
+          NVIDIA_MODEL: ${{ vars.MYUNI_NVIDIA_MODEL || 'nvidia/nemotron-3.5-lightning-30b-a3b' }}
+          PGSSLROOTCERT: /etc/ssl/certs/ca-certificates.crt
+        run: python -m scripts.sync_catalog
