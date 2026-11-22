@@ -1,10 +1,10 @@
 """Reviewed opportunities use the source ID as their stable public ID."""
 from datetime import datetime, timezone, timedelta
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
@@ -13,6 +13,8 @@ from app.models import RawContent, StudentProfile, Tag
 from app.models.student_interest import student_interests
 from app.schemas.opportunity import OpportunityFields, ReviewedOpportunity, OpportunityType
 from app.services.announcement_identity import announcement_key, event_key
+from app.services import classification
+from app.services.processing import awaiting_classification
 from app.services.profiles import opportunity_profile_complete
 from app.services.publication import active, automatic_publication_reasons, publication_error
 
@@ -39,27 +41,55 @@ def serialize(raw, card, reasons):
                 source_published_at=raw.source_published_at, match_reasons=reasons)
 
 
+def draft_reasons(raw, card):
+    if card.status != "draft":
+        return []
+    if raw.status == "failed":
+        return ["classification_failed"]
+    if raw.status == "pending" and raw.opportunity_review is None:
+        return ["awaiting_classification"]
+    if not card.type:
+        return ["not_an_open_opportunity"]
+    return automatic_publication_reasons(raw, card) or ["editorial_review_required"]
+
+
 @router.get("/staff/opportunities")
 async def review_queue(_=staff, db: AsyncSession = Depends(get_db)):
     rows = await db.scalars(select(RawContent).order_by(RawContent.id.desc()))
     result = []
     for raw in rows:
         card = draft(raw)
-        reasons = []
-        if card.status == "draft":
-            if raw.status == "failed":
-                reasons = ["classification_failed"]
-            elif raw.status == "pending" and raw.opportunity_review is None:
-                reasons = ["awaiting_classification"]
-            elif not card.type:
-                reasons = ["not_an_open_opportunity"]
-            else:
-                reasons = automatic_publication_reasons(raw, card) or ["editorial_review_required"]
         result.append(dict(serialize(raw, card, []), original=raw.raw_text,
                            metadata=raw.ingest_metadata, processing_status=raw.status,
-                           processing_error=raw.processing_error, publication_reasons=reasons,
+                           processing_error=raw.processing_error, publication_reasons=draft_reasons(raw, card),
                            announcement_key=announcement_key(raw)))
     return result
+
+
+@router.get("/staff/opportunities/status")
+async def import_status(
+    raw_id: Annotated[list[int] | None, Query(max_length=100)] = None,
+    _=staff,
+    db: AsyncSession = Depends(get_db),
+):
+    """Return processing and publication state for the requested imports only."""
+    items = []
+    if raw_id:
+        now = datetime.now(timezone.utc)
+        rows = await db.scalars(select(RawContent).where(RawContent.id.in_(raw_id)).order_by(RawContent.id))
+        for raw in rows:
+            card = draft(raw)
+            items.append({
+                "id": raw.id,
+                "title": card.title or (raw.ingest_metadata or {}).get("title") or raw.raw_text.strip()[:120],
+                "source_url": raw.source_url,
+                "processing_status": raw.status,
+                "publication_status": card.status,
+                "active": raw.opportunity_review is not None and active(card, now),
+                "publication_reasons": draft_reasons(raw, card),
+            })
+    pending = await db.scalar(select(func.count()).select_from(RawContent).where(*awaiting_classification()))
+    return {"classifier_enabled": classification.get_classifier() is not None, "pending": pending, "items": items}
 
 
 @router.patch("/staff/opportunities/{raw_id}")

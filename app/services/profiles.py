@@ -5,10 +5,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.profile import StaffProfile, StudentProfile, TeacherProfile
 from app.models.student_interest import student_interests
-from app.models.university import Faculty, StudyGroup, StudyProgram
+from app.models.university import Faculty, StudyProgram
 from app.models.user import User
 from app.models.dictionaries import Tag
-from app.services.university import load_profile, student_context
+from app.services.university import load_group, load_profile, student_context
 from app.schemas.opportunity import OPPORTUNITY_TOPICS
 from app.schemas.profile import (
     StaffProfileUpdate,
@@ -107,20 +107,14 @@ async def update_student_profile(
         profile.faculty, profile.study_program = program.faculty.name, program.name
     elif data.study_group_id is not None:
         profile.catalog_program_id = None
-        group = await db.scalar(
-            select(StudyGroup)
-            .where(StudyGroup.id == data.study_group_id)
-            .options(
-                selectinload(StudyGroup.program)
-                .selectinload(StudyProgram.faculty)
-                .selectinload(Faculty.university)
-            )
-        )
+        group = await load_group(db, data.study_group_id)
         if group is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Unknown study group",
             )
+        if data.university_id is not None and group.university.id != data.university_id:
+            raise HTTPException(422, "Select a group in the specified university")
         profile.study_group_id = group.id
         program = group.program
         profile.university = program.faculty.university.name

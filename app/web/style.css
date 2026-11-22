@@ -180,6 +180,16 @@ a {
 #more {
   margin: 12px 0;
 }
+#staff ul {
+  padding-left: 22px;
+  overflow-wrap: anywhere;
+}
+#staff li {
+  margin: 0 0 8px;
+}
+.staff-actions {
+  flex-wrap: wrap;
+}
 @media (max-width: 620px) {
   .split {
     grid-template-columns: 1fr;

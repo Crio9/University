@@ -23,18 +23,23 @@ const formats = {
   unknown: "Формат уточняется",
 };
 let registering = false,
+  universities = [],
   legacyInterestIds = [],
   view = "personalized",
   offset = 0,
   requestId = 0;
 const form = $("profileForm").elements;
+let staffSources = [], lastSync = {}, pendingBatch = [], staffSession = 0, statusRequest = 0;
+let pollTimer;
 function screen(name) {
-  for (const id of ["auth", "profile", "feed"]) $(id).hidden = id !== name;
+  for (const id of ["auth", "profile", "feed", "staff"]) $(id).hidden = id !== name;
   $("nav").hidden = name === "auth";
-  $("edit").hidden = name === "profile";
+  $("edit").hidden = name !== "feed";
 }
 function logout() {
   requestId++;
+  staffSession++;
+  clearTimeout(pollTimer);
   sessionStorage.removeItem("token");
   setRegistration(false);
   $("authForm").reset();
@@ -78,6 +83,7 @@ function on(id, event, handler) {
     const button =
       e.submitter ||
       (e.currentTarget.tagName === "BUTTON" ? e.currentTarget : null);
+    if (button?.disabled) return;
     if (button) button.disabled = true;
     errorText("");
     try {
@@ -108,9 +114,40 @@ function checks(id, entries, selected) {
     }),
   );
 }
+function fillGroups(selected) {
+  const university = universities.find((item) => item.id === Number(form.university.value));
+  const groups = (university?.faculties || []).flatMap((faculty) =>
+    faculty.programs.flatMap((program) => program.groups.map((group) => ({
+      id: group.id, name: group.name, context: faculty.name + ", " + program.name,
+    }))),
+  );
+  const names = new Map();
+  for (const group of groups) names.set(group.name, (names.get(group.name) || 0) + 1);
+  groups.sort((first, second) => first.name.localeCompare(second.name, "ru") || first.id - second.id);
+  form.group.replaceChildren(
+    new Option("Выберите группу", ""),
+    ...groups.map((group) => new Option(
+      names.get(group.name) > 1 ? group.name + " (" + group.context + ")" : group.name,
+      group.id,
+    )),
+  );
+  form.group.disabled = !university;
+  if (selected && groups.some((group) => group.id === selected)) form.group.value = selected;
+}
 async function profile(user) {
-  const tags = await api("/tags");
+  const [tags, choices] = await Promise.all([api("/tags"), api("/universities?code=DSTU")]);
+  if (!sessionStorage.token) return;
+  universities = choices;
   const p = user.profile;
+  form.university.replaceChildren(
+    new Option("Выберите университет", ""),
+    ...universities.map((item) => new Option(item.name, item.id)),
+  );
+  const currentUniversity = universities.find((item) => item.name === p.university ||
+    item.faculties.some((faculty) => faculty.programs.some((program) =>
+      program.groups.some((group) => group.id === p.study_group_id))));
+  if (currentUniversity) form.university.value = currentUniversity.id;
+  fillGroups(p.study_group_id);
   const entries = Object.entries(topics).flatMap(([code, label]) =>
     tags.filter((tag) => tag.code === code).map((tag) => [tag.id, label]),
   );
@@ -212,8 +249,95 @@ async function feed(next = view, append = false) {
     $(mode).setAttribute("aria-pressed", String(view === mode));
   screen("feed");
 }
+const sourceNames = { dstu_live: "ДГТУ · Telegram", rndtechevents: "RndTech.Events · Telegram", timepad: "Timepad" };
+const reviewReasons = {
+  classification_failed: "Ошибка классификации",
+  editorial_review_required: "Нужна редакторская проверка",
+  not_an_open_opportunity: "В исходнике нет открытого предложения",
+  location_unconfirmed: "Место или онлайн-формат не подтверждены",
+  expired: "Срок истёк",
+  registration_unavailable_or_ambiguous: "Регистрация закрыта или её статус неоднозначен",
+  open_registration_unconfirmed: "Открытая регистрация не подтверждена",
+  deadline_missing: "Не указан срок подачи заявки",
+  deadline_unconfirmed: "Срок подачи заявки не подтверждён",
+  event_dates_need_review: "Нужно сверить даты мероприятия",
+  audience_needs_review: "Нужно сверить условия участия",
+  action_link_unconfirmed: "Не подтверждена ссылка на участие",
+  publication_requirements_unmet: "Нужно проверить условия публикации",
+};
+
+function renderSources() {
+  $("sourceReport").replaceChildren(...staffSources.map((source) => {
+    const name = sourceNames[source.id] || source.id;
+    const result = lastSync[source.id];
+    if (!result) return text("li", name + " — ожидает загрузки");
+    if (result.status === "error") {
+      const reason = result.reason === "timeout" ? "источник не ответил вовремя" : result.reason;
+      return text("li", name + " — ошибка источника: " + reason);
+    }
+    if (result.status === "empty") return text("li", name + " — подходящих исходников нет");
+    return text("li", name + " — получено исходников: " + result.received +
+      ", добавлено: " + result.inserted + ", повторов: " + result.duplicates +
+      ", обновлено среди повторов: " + result.updated);
+  }));
+}
+
+function renderPublication(item) {
+  const row = text("li", "");
+  const states = { published: "Скрыта из каталога", archived: "В архиве", rejected: "Отклонена" };
+  const waiting = item.publication_reasons.includes("awaiting_classification");
+  const label = item.active ? "Опубликовано" : waiting ? "Ожидает обработки" :
+    states[item.publication_status] || "Требует проверки";
+  row.append(text("strong", label), " · #" + item.id + " · ");
+  row.append(link(item.title, item.source_url) || text("span", item.title));
+  const reasons = item.publication_reasons.map((reason) => reviewReasons[reason]).filter(Boolean);
+  if (reasons.length) row.append(text("div", reasons.join(" · "), "meta"));
+  return row;
+}
+
+async function refreshStaffStatus(session, remaining = 45) {
+  clearTimeout(pollTimer);
+  const generation = ++statusRequest;
+  const ids = new Set([...Object.values(lastSync).flatMap((item) => item.raw_ids || []), ...pendingBatch]);
+  const query = new URLSearchParams();
+  for (const id of ids) query.append("raw_id", id);
+  const status = await api("/staff/opportunities/status?" + query);
+  if (session !== staffSession || generation !== statusRequest) return;
+  $("processPending").hidden = !status.classifier_enabled || status.pending === 0;
+  $("classifierStatus").textContent = "В очереди: " + status.pending + ". " +
+    (status.classifier_enabled
+      ? "После классификации опубликованные карточки появятся в каталоге."
+      : "NVIDIA не настроен. Добавьте ключ в файл настроек стенда и повторите запуск. Затем обновите статусы и нажмите «Обработать ожидающие».");
+  $("publicationReport").replaceChildren(...status.items.map(renderPublication));
+  const waiting = status.items.some((item) => item.publication_reasons.includes("awaiting_classification"));
+  if (waiting && status.classifier_enabled && remaining) {
+    pollTimer = setTimeout(() => {
+      refreshStaffStatus(session, remaining - 1).catch((err) => {
+        if (session === staffSession) errorText(err.message);
+      });
+    }, 2000);
+  }
+}
+
+async function enterStaff() {
+  const session = ++staffSession;
+  const sources = await api("/ingest/sources");
+  if (session !== staffSession) return;
+  staffSources = sources.filter((source) => source.state === "active");
+  lastSync = {};
+  pendingBatch = [];
+  $("syncMessage").textContent = "";
+  renderSources();
+  await refreshStaffStatus(session);
+  if (session === staffSession) screen("staff");
+}
+
 async function enter() {
   const user = await api("/profile/me");
+  if (["staff", "admin"].includes(user.role)) {
+    await enterStaff();
+    return;
+  }
   if (user.role !== "student") {
     logout();
     throw Error("Для студенческой ленты войдите под аккаунтом студента.");
@@ -259,15 +383,39 @@ on("profileForm", "submit", async () => {
   const interests = chosen("topics").map(Number);
   if (!interests.length) throw Error("Выберите хотя бы один интерес");
   await api("/profile/student", "PUT", {
+    university_id: Number(form.university.value),
+    study_group_id: Number(form.group.value),
     course: Number(form.course.value),
     interest_ids: [...interests, ...legacyInterestIds],
     preferred_types: chosen("types"),
   });
   await feed("personalized");
 });
+form.university.addEventListener("change", () => fillGroups());
 on("edit", "click", async () => profile(await api("/profile/me")));
 on("logout", "click", logout);
 on("all", "click", () => feed("all"));
 on("personalized", "click", () => feed("personalized"));
 on("more", "click", () => feed(view, true));
+on("syncSources", "click", async () => {
+  const session = staffSession;
+  $("syncMessage").textContent = "Загружаем исходники…";
+  try {
+    const report = await api("/ingest/sources/sync", "POST", {});
+    if (session !== staffSession) return;
+    lastSync = report;
+    renderSources();
+    await refreshStaffStatus(session);
+  } finally {
+    if (session === staffSession) $("syncMessage").textContent = "";
+  }
+});
+on("processPending", "click", async () => {
+  const session = staffSession;
+  const result = await api("/ingest/process-pending?include_ids=true", "POST");
+  if (session !== staffSession) return;
+  pendingBatch = result.raw_ids;
+  await refreshStaffStatus(session);
+});
+on("refreshImport", "click", () => refreshStaffStatus(staffSession));
 if (sessionStorage.token) enter().catch((err) => errorText(err.message));

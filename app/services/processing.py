@@ -6,9 +6,14 @@ import logging
 from app.core.config import settings
 from app.db.database import AsyncSessionLocal
 from app.models import RawContent
+from app.models.raw_content import RawContentStatus
 from app.services import classification
 
 logger = logging.getLogger(__name__)
+
+
+def awaiting_classification():
+    return RawContent.status == RawContentStatus.PENDING.value, RawContent.opportunity_review.is_(None)
 
 
 def get_processing_session_factory():

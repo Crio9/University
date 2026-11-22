@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,11 +25,12 @@ async def get_categories(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/universities", response_model=list[UniversityRead])
-async def get_universities(db: AsyncSession = Depends(get_db)):
+async def get_universities(code: str | None = Query(default=None, max_length=32),
+                           db: AsyncSession = Depends(get_db)):
     """Canonical structure for students to pick a StudyGroup (FR-1.11)."""
     await sync_university_structure(db)
     await db.commit()
-    result = await db.execute(
-        select(University).order_by(University.id.asc())
-    )
-    return result.scalars().all()
+    query = select(University).order_by(University.id.asc())
+    if code is not None:
+        query = query.where(University.code == code)
+    return (await db.scalars(query)).all()

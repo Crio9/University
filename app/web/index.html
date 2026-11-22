@@ -55,6 +55,9 @@
       <section id="profile" class="panel" hidden>
         <h1>Мой профиль</h1>
         <form id="profileForm">
+          <label>Университет<select name="university" required></select></label>
+          <label>Учебная группа<select name="group" required disabled></select></label>
+          <p class="meta">Группы из демонстрационного справочника ДГТУ.</p>
           <label
             >Курс<select name="course" required>
               <option value="">Выберите курс</option>
@@ -76,6 +79,20 @@
           </fieldset>
           <button class="primary">Сохранить и открыть ленту</button>
         </form>
+      </section>
+      <section id="staff" class="panel" hidden>
+        <h1>Импорт возможностей</h1>
+        <button id="syncSources" class="primary" type="button">Загрузить новые возможности</button>
+        <p id="syncMessage" role="status"></p>
+        <h2>Источники</h2>
+        <ul id="sourceReport"></ul>
+        <h2>Классификация и публикация</h2>
+        <p id="classifierStatus" role="status"></p>
+        <div class="tabs staff-actions">
+          <button id="processPending" type="button" hidden>Обработать ожидающие</button>
+          <button id="refreshImport" type="button">Обновить статусы</button>
+        </div>
+        <ul id="publicationReport"></ul>
       </section>
       <section id="feed" hidden>
         <h1>Возможности</h1>

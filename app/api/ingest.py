@@ -10,7 +10,7 @@ from app.schemas.raw_content import RawContentCreate, RawContentRead
 from app.services.classification import process_raw_content
 from app.services.ingestion import ingest_raw_content
 from app.services import classification
-from app.services.processing import get_processing_session_factory, process_raw_ids
+from app.services.processing import awaiting_classification, get_processing_session_factory, process_raw_ids
 
 router = APIRouter(prefix="/ingest", tags=["ingest"])
 
@@ -21,6 +21,7 @@ require_staff = require_roles("staff", "admin")
 async def process_pending(
     background_tasks: BackgroundTasks,
     limit: int = Query(default=20, ge=1, le=1000),
+    include_ids: bool = False,
     current_user: User = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
     session_factory=Depends(get_processing_session_factory),
@@ -30,13 +31,13 @@ async def process_pending(
     ids = list(
         await db.scalars(
             select(RawContent.id)
-            .where(RawContent.status == "pending", RawContent.opportunity_review.is_(None))
+            .where(*awaiting_classification())
             .order_by(RawContent.id)
             .limit(limit)
         )
     )
     background_tasks.add_task(process_raw_ids, ids, session_factory)
-    return {"queued": len(ids)}
+    return {"queued": len(ids), "raw_ids": ids} if include_ids else {"queued": len(ids)}
 
 
 @router.post("/raw", response_model=RawContentRead, status_code=201)
