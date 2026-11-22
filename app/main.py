@@ -1,9 +1,10 @@
+from hashlib import sha256
 from pathlib import Path
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from fastapi import FastAPI
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -42,8 +43,12 @@ async def readiness():
 
 web_root = Path(__file__).with_name("web")
 app.mount("/assets", StaticFiles(directory=web_root), name="student-assets")
+student_html = (web_root / "index.html").read_text(encoding="utf-8")
+for asset in ("style.css", "app.js"):
+    revision = sha256((web_root / asset).read_bytes()).hexdigest()[:12]
+    student_html = student_html.replace(f'/assets/{asset}"', f'/assets/{asset}?v={revision}"')
 
 
 @app.get("/", include_in_schema=False)
 async def student_app():
-    return FileResponse(web_root / "index.html")
+    return HTMLResponse(student_html, headers={"Cache-Control": "no-cache"})

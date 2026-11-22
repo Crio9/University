@@ -2,15 +2,59 @@ from datetime import datetime, timezone
 
 import httpx
 import pytest
+from sqlalchemy import select
 
 from app.api import catalog_ingest
 from app.core.config import settings
+from app.models import User
+from app.schemas.auth import LoginRequest
 from app.services.telegram_source import TelegramMessage
+from app.services.university import sync_university_structure
+from scripts.prepare_demo import prepare_accounts
 from tests.test_ai_classification import valid_result
 from tests.test_auto_publish import deadline_in
 from tests.test_sprint2_flow import flow_env
 
 API = "/api/v1"
+
+
+@pytest.mark.asyncio
+async def test_prepared_demo_accounts_can_log_in_and_keep_changes(flow_env):
+    client = flow_env["client"]
+    session = flow_env["Session"]
+    accounts = {role: LoginRequest(email=f"demo-{role}@example.org", password=f"test-{role}-password")
+                for role in ("student", "staff")}
+    async with session.begin() as db:
+        await sync_university_structure(db)
+        await prepare_accounts(db, accounts)
+
+    async def login(role):
+        reply = await client.post(API + "/auth/login", json=accounts[role].model_dump())
+        assert reply.is_success
+        return {"Authorization": "Bearer " + reply.json()["access_token"]}
+
+    student, staff = await login("student"), await login("staff")
+    profile_url = API + "/profile/me"
+    profile = (await client.get(profile_url, headers=student)).json()["profile"]
+    assert profile["profile_complete"] and profile["study_group_id"] and profile["course"] == 2
+    assert profile["preferred_types"] == ["learning"]
+    assert (await client.get(profile_url, headers=staff)).json()["role"] == "staff"
+    assert (await client.get(API + "/ingest/sources", headers=staff)).is_success
+    assert (await client.get(API + "/ingest/sources", headers=student)).status_code == 403
+    update = await client.put(API + "/profile/student", headers=student, json={"course": 4})
+    assert update.is_success
+
+    async with session.begin() as db:
+        before = (await db.execute(select(User.id, User.password_hash).where(
+            User.email.in_([account.email for account in accounts.values()])
+        ).order_by(User.id))).all()
+        await prepare_accounts(db, accounts)
+        after = (await db.execute(select(User.id, User.password_hash).where(
+            User.email.in_([account.email for account in accounts.values()])
+        ).order_by(User.id))).all()
+        assert len(after) == 2 and after == before
+    saved = (await client.get(profile_url, headers=await login("student"))).json()["profile"]
+    assert saved == profile | {"course": 4}
 
 
 @pytest.mark.asyncio
@@ -60,9 +104,11 @@ async def test_staff_report_and_recover_pending_import_without_fetching_history(
     process = API + "/ingest/process-pending?include_ids=true"
     deadline = deadline_in(3)
     link = "https://example.org/hackathon"
+    message_id = 101
+
     async def fetch(channel, limit):
         if channel == "dstu_live":
-            return [TelegramMessage(channel, 101,
+            return [TelegramMessage(channel, message_id,
                 f"Онлайн-хакатон. Регистрация открыта. Заявки до {deadline:%Y-%m-%d}.",
                 datetime.now(timezone.utc), (link,))]
         return [TelegramMessage(channel, 202, "Объявление требует проверки.",
@@ -114,3 +160,20 @@ async def test_staff_report_and_recover_pending_import_without_fetching_history(
     assert again["dstu_live"]["duplicates"] == again["rndtechevents"]["duplicates"] == 1
     assert again["dstu_live"]["raw_ids"] == [published_id]
     assert again["rndtechevents"]["raw_ids"] == [draft_id]
+
+    # A new sync with NVIDIA configured publishes without using the pending retry endpoint.
+    message_id = 102
+    link = "https://example.org/another-hackathon"
+    flow_env["provider"].result = valid_result(
+        target_audience={"faculty": [], "program": [], "course": [], "group": []},
+        opportunity={"type": "hackathon", "title": "Новый хакатон", "summary": "Онлайн-хакатон",
+                     "kind": "open_call", "format": "online", "topics": ["AI_DATA"],
+                     "deadline": deadline.isoformat(), "action_url": link},
+    )
+    synced = (await client.post(route, headers=staff, json={})).json()
+    new_id, = synced["dstu_live"]["raw_ids"]
+    assert synced["dstu_live"]["inserted"] == 1 and new_id != published_id
+    row, = (await client.get(status + f"?raw_id={new_id}", headers=staff)).json()["items"]
+    assert row["active"] and row["publication_status"] == "published"
+    feed = (await client.get(API + "/opportunities?view=all", headers=student)).json()
+    assert new_id in {item["id"] for item in feed["items"]}

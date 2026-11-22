@@ -57,7 +57,7 @@
         <form id="profileForm">
           <label>Университет<select name="university" required></select></label>
           <label>Учебная группа<select name="group" required disabled></select></label>
-          <p class="meta">Группы из демонстрационного справочника ДГТУ.</p>
+          <p id="groupHelp" class="meta" role="status"></p>
           <label
             >Курс<select name="course" required>
               <option value="">Выберите курс</option>
@@ -77,7 +77,10 @@
             <legend>Виды возможностей (без выбора — любые)</legend>
             <div id="types"></div>
           </fieldset>
-          <button class="primary">Сохранить и открыть ленту</button>
+          <div class="tabs">
+            <button id="saveProfile" class="primary">Сохранить и открыть ленту</button>
+            <button id="exitProfile" type="button">К возможностям</button>
+          </div>
         </form>
       </section>
       <section id="staff" class="panel" hidden>

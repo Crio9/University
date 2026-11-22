@@ -26,6 +26,7 @@ let registering = false,
   universities = [],
   legacyInterestIds = [],
   view = "personalized",
+  profileReturnView = "all",
   offset = 0,
   requestId = 0;
 const form = $("profileForm").elements;
@@ -131,37 +132,55 @@ function fillGroups(selected) {
       group.id,
     )),
   );
-  form.group.disabled = !university;
+  form.group.disabled = !groups.length;
+  $("saveProfile").disabled = !groups.length;
+  $("groupHelp").textContent = groups.length ? "Группы из демонстрационного справочника ДГТУ." :
+    (university ? "У этого университета пока нет доступных групп." : "Выберите университет, чтобы увидеть группы.");
   if (selected && groups.some((group) => group.id === selected)) form.group.value = selected;
 }
-async function profile(user) {
-  const [tags, choices] = await Promise.all([api("/tags"), api("/universities?code=DSTU")]);
-  if (!sessionStorage.token) return;
-  universities = choices;
-  const p = user.profile;
-  form.university.replaceChildren(
-    new Option("Выберите университет", ""),
-    ...universities.map((item) => new Option(item.name, item.id)),
-  );
-  const currentUniversity = universities.find((item) => item.name === p.university ||
-    item.faculties.some((faculty) => faculty.programs.some((program) =>
-      program.groups.some((group) => group.id === p.study_group_id))));
-  if (currentUniversity) form.university.value = currentUniversity.id;
-  fillGroups(p.study_group_id);
-  const entries = Object.entries(topics).flatMap(([code, label]) =>
-    tags.filter((tag) => tag.code === code).map((tag) => [tag.id, label]),
-  );
-  legacyInterestIds = (p.interest_ids || []).filter(
-    (id) => !entries.some(([visibleId]) => visibleId === id),
-  );
-  form.course.value = p.course || "";
-  checks(
-    "topics",
-    entries,
-    p.interest_ids || [],
-  );
-  checks("types", Object.entries(types), p.preferred_types || []);
+async function profile(user, returnView = "all") {
+  const id = ++requestId;
+  profileReturnView = returnView;
+  form.university.replaceChildren();
+  form.group.replaceChildren();
+  form.university.disabled = form.group.disabled = $("saveProfile").disabled = true;
+  $("groupHelp").textContent = "Загружаем университет и группы…";
   screen("profile");
+  try {
+    const [tags, choices] = await Promise.all([api("/tags"), api("/universities?code=DSTU")]);
+    if (id !== requestId) return;
+    universities = choices;
+    const p = user.profile;
+    form.university.replaceChildren(
+      new Option("Выберите университет", ""),
+      ...universities.map((item) => new Option(item.name, item.id)),
+    );
+    const currentUniversity = universities.find((item) => item.name === p.university ||
+      item.faculties.some((faculty) => faculty.programs.some((program) =>
+        program.groups.some((group) => group.id === p.study_group_id))));
+    const university = currentUniversity || (universities.length === 1 ? universities[0] : null);
+    form.university.disabled = !universities.length;
+    if (university) form.university.value = university.id;
+    fillGroups(p.study_group_id);
+    if (!universities.length) $("groupHelp").textContent = "В справочнике пока нет доступных университетов.";
+    const entries = Object.entries(topics).flatMap(([code, label]) =>
+      tags.filter((tag) => tag.code === code).map((tag) => [tag.id, label]),
+    );
+    legacyInterestIds = (p.interest_ids || []).filter(
+      (id) => !entries.some(([visibleId]) => visibleId === id),
+    );
+    form.course.value = p.course || "";
+    checks(
+      "topics",
+      entries,
+      p.interest_ids || [],
+    );
+    checks("types", Object.entries(types), p.preferred_types || []);
+  } catch (err) {
+    if (id !== requestId) return;
+    $("groupHelp").textContent = "Не удалось загрузить справочник. Вернитесь к возможностям и откройте профиль снова.";
+    throw err;
+  }
 }
 function link(label, url) {
   if (!url) return null;
@@ -378,6 +397,7 @@ on("authForm", "submit", async (e) => {
   await enter();
 });
 on("profileForm", "submit", async () => {
+  const id = requestId;
   const chosen = (id) =>
     Array.from($(id).querySelectorAll(":checked"), (c) => c.value);
   const interests = chosen("topics").map(Number);
@@ -389,10 +409,14 @@ on("profileForm", "submit", async () => {
     interest_ids: [...interests, ...legacyInterestIds],
     preferred_types: chosen("types"),
   });
-  await feed("personalized");
+  if (id === requestId) await feed("personalized");
 });
 form.university.addEventListener("change", () => fillGroups());
-on("edit", "click", async () => profile(await api("/profile/me")));
+on("edit", "click", async () => {
+  const user = await api("/profile/me");
+  if (sessionStorage.token) await profile(user, view);
+});
+on("exitProfile", "click", () => feed(profileReturnView));
 on("logout", "click", logout);
 on("all", "click", () => feed("all"));
 on("personalized", "click", () => feed("personalized"));
