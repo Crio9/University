@@ -9,6 +9,7 @@ from app.models.university import Faculty, StudyGroup, StudyProgram
 from app.models.user import User
 from app.models.dictionaries import Tag
 from app.services.university import load_profile, student_context
+from app.schemas.opportunity import OPPORTUNITY_TOPICS
 from app.schemas.profile import (
     StaffProfileUpdate,
     StudentProfileUpdate,
@@ -16,17 +17,19 @@ from app.schemas.profile import (
 )
 
 
+def opportunity_profile_complete(course, topics) -> bool:
+    return course is not None and not OPPORTUNITY_TOPICS.isdisjoint(topics)
+
+
 async def read_profile(db: AsyncSession, current_user: User) -> dict:
     profile_data = {}
     if current_user.role == "student":
         st = await load_profile(db, current_user.id)
         context = student_context(st) if st is not None else None
-        interests_res = await db.execute(
-            select(student_interests.c.tag_id).where(
-                student_interests.c.student_id == current_user.id
-            )
-        )
-        interest_ids = list(interests_res.scalars().all())
+        interests = (await db.execute(
+            select(Tag.id, Tag.code).join(student_interests)
+            .where(student_interests.c.student_id == current_user.id).order_by(Tag.id)
+        )).all()
         profile_data = {
             "university": context.university if context else None,
             "faculty": context.faculty if context else None,
@@ -34,7 +37,10 @@ async def read_profile(db: AsyncSession, current_user: User) -> dict:
             "study_group": context.group if context else None,
             "study_program": context.program if context else None,
             "study_group_id": st.study_group_id if st else None,
-            "interest_ids": interest_ids,
+            "interest_ids": [tag_id for tag_id, _ in interests],
+            "profile_complete": opportunity_profile_complete(
+                st.course if st else None, (code for _, code in interests)
+            ),
             "study_program_id": st.catalog_program_id if st else None,
             "preferred_types": (st.preferred_types or []) if st else [],
             "faculty_id": (await db.get(StudyProgram, st.catalog_program_id)).faculty_id if st and st.catalog_program_id else None,
@@ -77,10 +83,9 @@ async def update_student_profile(
             detail="Only students can update this profile",
         )
 
-    res = await db.execute(
-        select(StudentProfile).where(StudentProfile.user_id == current_user.id)
-    )
-    profile = res.scalar_one_or_none()
+    # Serialize concurrent updates, including creation for older accounts.
+    await db.scalar(select(User.id).where(User.id == current_user.id).with_for_update())
+    profile = await db.get(StudentProfile, current_user.id)
     if profile is None:
         profile = StudentProfile(user_id=current_user.id)
         db.add(profile)
@@ -100,7 +105,6 @@ async def update_student_profile(
         profile.study_group_id = profile.study_group = None
         profile.university = program.faculty.university.name
         profile.faculty, profile.study_program = program.faculty.name, program.name
-        profile.course = data.course
     elif data.study_group_id is not None:
         profile.catalog_program_id = None
         group = await db.scalar(
@@ -123,44 +127,25 @@ async def update_student_profile(
         profile.faculty = program.faculty.name
         profile.study_program = program.name
         profile.study_group = group.name
-    elif any(value.strip() for value in (data.university, data.faculty, data.study_group, data.study_program)):
-        # Kept for Sprint 2 clients that send text only; the canonical group
-        # is not known yet, so the migration rule (FR-1.7) is not violated by
-        # the row itself until a group is selected.
-        profile.university = data.university
-        profile.faculty = data.faculty
-        profile.study_group = data.study_group
-        profile.study_program = data.study_program
-
-    if data.course is not None:
+    if "course" in data.model_fields_set:
         profile.course = data.course
 
-    await db.execute(
-        delete(student_interests).where(student_interests.c.student_id == current_user.id)
-    )
-    if data.interest_ids:
-        for tag_id in ids:
-            await db.execute(
-                student_interests.insert().values(
-                    student_id=current_user.id,
-                    tag_id=tag_id,
-                )
-            )
+    if "interest_ids" in data.model_fields_set:
+        await db.execute(
+            delete(student_interests).where(student_interests.c.student_id == current_user.id)
+        )
+        if ids:
+            await db.execute(student_interests.insert(), [
+                {"student_id": current_user.id, "tag_id": tag_id} for tag_id in sorted(ids)
+            ])
 
+    await db.flush()
+    db.expire(profile)
+    saved = (await read_profile(db, current_user))["profile"]
     await db.commit()
-    await db.refresh(profile, attribute_names=["study_group"])
-
     return {
         "message": "Student profile updated",
-        "profile": {
-            "university": profile.university,
-            "faculty": profile.faculty,
-            "course": profile.course,
-            "study_group": profile.study_group,
-            "study_program": profile.study_program,
-            "study_group_id": profile.study_group_id,
-            "interest_ids": data.interest_ids,
-        },
+        "profile": saved,
     }
 
 

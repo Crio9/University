@@ -1,18 +1,19 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const topics = {
-  BACKEND: "Бэкенд",
-  FRONTEND: "Фронтенд",
-  AI_DATA: "ИИ и данные",
-  SECURITY: "Информационная безопасность",
+  BACKEND: "Backend",
+  FRONTEND: "Frontend",
+  AI_DATA: "AI и данные",
+  SECURITY: "Кибербезопасность",
+  DEVOPS: "DevOps",
   RESEARCH: "Исследования",
 };
 const types = {
   internship: "Стажировка",
-  junior_job: "Вакансия",
+  junior_job: "Junior-вакансия",
   hackathon: "Хакатон",
   grant: "Грант",
-  event: "Мероприятие",
+  event: "Семинар / мероприятие",
   learning: "Обучение",
 };
 const formats = {
@@ -22,7 +23,7 @@ const formats = {
   unknown: "Формат уточняется",
 };
 let registering = false,
-  faculties = [],
+  legacyInterestIds = [],
   view = "personalized",
   offset = 0,
   requestId = 0;
@@ -53,6 +54,8 @@ async function api(path, method = "GET", body) {
     headers,
     body: body && JSON.stringify(body),
   });
+  if (response.status === 429)
+    throw Error("Слишком много запросов. Попробуйте снова через минуту.");
   const data = await response.json();
   if (!response.ok) {
     if (response.status === 401 && !path.startsWith("/auth")) logout();
@@ -105,32 +108,19 @@ function checks(id, entries, selected) {
     }),
   );
 }
-function fillPrograms(selected) {
-  const faculty = faculties.find((f) => f.id === Number(form.faculty.value));
-  form.program.replaceChildren(
-    ...(faculty?.programs || []).map((p) => new Option(p.name, p.id)),
-  );
-  if (selected) form.program.value = selected;
-}
 async function profile(user) {
-  const [universities, tags] = await Promise.all([
-    api("/universities"),
-    api("/tags"),
-  ]);
-  faculties =
-    universities.find((u) => u.name.includes("Донской"))?.faculties || [];
-  if (!faculties.length)
-    throw Error("Справочник ДГТУ пуст. Обратитесь к организатору показа.");
+  const tags = await api("/tags");
   const p = user.profile;
-  form.faculty.replaceChildren(
-    ...faculties.map((f) => new Option(f.name, f.id)),
+  const entries = Object.entries(topics).flatMap(([code, label]) =>
+    tags.filter((tag) => tag.code === code).map((tag) => [tag.id, label]),
   );
-  if (p.faculty_id) form.faculty.value = p.faculty_id;
-  fillPrograms(p.study_program_id);
+  legacyInterestIds = (p.interest_ids || []).filter(
+    (id) => !entries.some(([visibleId]) => visibleId === id),
+  );
   form.course.value = p.course || "";
   checks(
     "topics",
-    tags.filter((t) => topics[t.code]).map((t) => [t.id, topics[t.code]]),
+    entries,
     p.interest_ids || [],
   );
   checks("types", Object.entries(types), p.preferred_types || []);
@@ -168,10 +158,10 @@ function card(c) {
         "Приём заявок до " +
           new Intl.DateTimeFormat("ru-RU", {
             dateStyle: "long",
-            timeStyle: "short",
             timeZone: "Europe/Moscow",
+            ...(c.deadline.endsWith("23:59:59+03:00") ? {} : { timeStyle: "short" }),
           }).format(new Date(c.deadline)) +
-          " МСК",
+          (c.deadline.endsWith("23:59:59+03:00") ? "" : " МСК"),
         "meta",
       ),
     );
@@ -191,6 +181,9 @@ function card(c) {
       ),
     );
   if (c.conditions) article.append(text("p", c.conditions));
+  if (c.courses.length) article.append(text("p", "Курсы: " + c.courses.join(", ")));
+  if (c.faculties.length) article.append(text("p", "Факультеты: " + c.faculties.join(", ")));
+  if (c.programs.length) article.append(text("p", "Направления: " + c.programs.join(", ")));
   if (c.contact) article.append(text("p", c.contact));
   const source = link("Открыть источник ↗", c.source_url);
   if (source) article.append(source);
@@ -225,10 +218,7 @@ async function enter() {
     logout();
     throw Error("Для студенческой ленты войдите под аккаунтом студента.");
   }
-  if (
-    user.profile.interest_ids?.length &&
-    (user.profile.study_program_id || user.profile.study_group_id)
-  )
+  if (user.profile.profile_complete)
     await feed("personalized");
   else await profile(user);
 }
@@ -239,6 +229,7 @@ function setRegistration(enabled) {
   $("authForm").elements.password.autocomplete = registering
     ? "new-password"
     : "current-password";
+  $("authForm").elements.password.minLength = registering ? 8 : 1;
   $("authTitle").textContent = registering ? "Регистрация" : "Вход";
   $("submitAuth").textContent = registering ? "Зарегистрироваться" : "Войти";
   $("toggleAuth").textContent = registering
@@ -268,15 +259,12 @@ on("profileForm", "submit", async () => {
   const interests = chosen("topics").map(Number);
   if (!interests.length) throw Error("Выберите хотя бы один интерес");
   await api("/profile/student", "PUT", {
-    faculty_id: Number(form.faculty.value),
-    study_program_id: Number(form.program.value),
-    course: Number(form.course.value) || null,
-    interest_ids: interests,
+    course: Number(form.course.value),
+    interest_ids: [...interests, ...legacyInterestIds],
     preferred_types: chosen("types"),
   });
   await feed("personalized");
 });
-form.faculty.addEventListener("change", () => fillPrograms());
 on("edit", "click", async () => profile(await api("/profile/me")));
 on("logout", "click", logout);
 on("all", "click", () => feed("all"));

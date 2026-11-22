@@ -2,6 +2,7 @@
 import asyncio
 
 from sqlalchemy import select
+from pydantic import ValidationError
 
 from app.db.database import AsyncSessionLocal, engine
 from app.models import RawContent
@@ -12,15 +13,21 @@ from app.services.publication import classify_publication
 async def publish_ready():
     async with AsyncSessionLocal.begin() as db:
         rows = await db.scalars(select(RawContent).where(
-            RawContent.opportunity_review.is_not(None)).order_by(RawContent.id).with_for_update())
+            RawContent.opportunity_review.is_not(None),
+            RawContent.opportunity_edited.is_(False),
+        ).order_by(RawContent.id).with_for_update())
         published = 0
         for raw in rows:
             proposal = (raw.ai_result or {}).get("opportunity")
             review = raw.opportunity_review
             if not proposal or review.get("status") != "draft":
                 continue
-            fields = OpportunityFields.model_validate(proposal)
-            if ReviewedOpportunity.model_validate(review) != ReviewedOpportunity.model_validate(fields.model_dump()):
+            try:
+                fields = OpportunityFields.model_validate(proposal)
+                unchanged = ReviewedOpportunity.model_validate(review) == ReviewedOpportunity.model_validate(fields.model_dump())
+            except ValidationError:
+                continue
+            if not unchanged:
                 continue
             card = classify_publication(raw, fields)
             if card.status == "published":

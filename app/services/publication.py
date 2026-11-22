@@ -1,11 +1,38 @@
 """Shared eligibility checks for staff review and automatic publication."""
 import re
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from pydantic import HttpUrl, TypeAdapter, ValidationError
 
 from app.schemas.opportunity import ReviewedOpportunity
 from app.services.university import audience_key
+
+
+REGISTRATION = r"(?:регистрация|при[её]м заявок|подача заявок|набор)"
+OPEN_REGISTRATION = re.compile(
+    rf"\b(?:{REGISTRATION}\s+(?:уже\s+)?открыт[аы]?|открыт[аы]?\s+{REGISTRATION}"
+    r"|(?:уже\s+)?можно\s+(?:подать заявку|зарегистрироваться)|принимаем заявки)\b"
+)
+UNAVAILABLE_REGISTRATION = re.compile(
+    r"\b(?:закрыт\w*|заверш[а-яё]+|приостановлен\w*|отмен[её]н\w*|подведены итоги"
+    r"|откро[а-яё]+|открыва[а-яё]+|будет открыт\w*|стартует|начн[её]тся|ещ[её] не|пока не"
+    r"|не открыт\w*|не начался|не принима[а-яё]+|открытие регистрации)\b"
+    rf"|\b{REGISTRATION}(?:\s+открыт[аы]?)?\s*[:—–-]?\s+с\s+\d"
+)
+MONTHS = (
+    "января", "февраля", "марта", "апреля", "мая", "июня",
+    "июля", "августа", "сентября", "октября", "ноября", "декабря"
+)
+DEADLINE = re.compile(
+    rf"\b(?:{REGISTRATION}|регистраци[яию]|подать заявку|зарегистрироваться|заявки)"
+    r"(?:\s+(?:открыт[аы]?|принимаются|можно))?\s*[:—–-]?\s*до\s+"
+    r"(?:(?P<iso>\d{4}-\d{2}-\d{2})|(?P<numeric>\d{1,2}\.\d{1,2}\.\d{4})|"
+    r"(?P<day>\d{1,2})\s+(?P<month>" + "|".join(MONTHS) + r")\s+(?P<year>\d{4}))\b"
+    r"(?:\s*(?:г\.(?=\s|$)|года\b))?"
+    r"(?:\s+(?:в\s+)?(?P<hour>\d{1,2}):(?P<minute>\d{2})\s*(?:мск\b)?)?"
+)
+MOSCOW = ZoneInfo("Europe/Moscow")
 
 
 def active(card, now):
@@ -28,6 +55,32 @@ def publication_error(card, source_url):
     return None
 
 
+def confirmed_deadline(text, deadline):
+    if deadline is None:
+        return False
+    source_deadlines = set()
+    for match in DEADLINE.finditer(text):
+        # Defer unfamiliar time and timezone formats to the reviewer.
+        tail = text[match.end():]
+        if re.match(r"[\s,(\-+–]*?(?:\d|в\s+\d|utc\b|gmt\b|по\s+(?!моск))", tail):
+            return False
+        try:
+            if match["iso"]:
+                value = datetime.fromisoformat(match["iso"])
+            elif match["numeric"]:
+                value = datetime.strptime(match["numeric"], "%d.%m.%Y")
+            else:
+                value = datetime(int(match["year"]), MONTHS.index(match["month"]) + 1, int(match["day"]))
+            if match["hour"] is not None:
+                value = value.replace(hour=int(match["hour"]), minute=int(match["minute"]))
+            else:
+                value = value.replace(hour=23, minute=59, second=59)
+        except ValueError:
+            return False
+        source_deadlines.add(value.replace(tzinfo=MOSCOW))
+    return source_deadlines == {deadline}
+
+
 def classify_publication(raw, proposal):
     card = ReviewedOpportunity.model_validate(proposal.model_dump())
     text = raw.raw_text.casefold()
@@ -35,9 +88,10 @@ def classify_publication(raw, proposal):
     remote = re.search(r"(?:онлайн[- ](?:хакатон|стажировка|курс|лекция|митап|семинар|формат)|(?:формат|участие|пройд[её]т|работа)\s*[:—–-]?\s*(?:полностью\s+)?(?:онлайн|удал[её]нно)|полностью онлайн)", text)
     local = re.search(r"ростов[ае]?-на-дону", text)
     location_confirmed = remote if card.format == "online" else local
-    call = re.search(r"регистраци[яию]|зарегистрир|подать заявку|при[её]м заявок|открыт набор", text)
-    closed = re.search(r"(регистрация|набор|при[её]м заявок)\s+(?:уже\s+)?(?:закрыт|заверш)|отмен[её]н|подведены итоги", text)
-    if location_confirmed and call and not closed:
+    if (location_confirmed and OPEN_REGISTRATION.search(text)
+            and not UNAVAILABLE_REGISTRATION.search(text)
+            and not (card.event_start or card.event_end)
+            and confirmed_deadline(text, card.deadline)):
         candidate = card.model_copy(update={"status": "published", "instructions_in_source": True})
         if publication_error(candidate, raw.source_url) is None:
             return candidate

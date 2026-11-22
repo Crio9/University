@@ -15,24 +15,29 @@
       "deadline": "2026-12-04T23:59:59+03:00",
       "conditions": "Для участников от 18 лет. Организатор проводит отбор заявок.",
       "contact": "promo_support@yoomoney.ru"
-    }
+    },
+    "checked_on": "2026-11-22"
   },
   {
-    "source_url": "https://vakandia.ru/vacancy/javascript-react-razrabotchik-stazher-175-4622557",
+    "source_url": "https://first.rt.ru/",
     "card": {
       "status": "published",
-      "title": "Стажировка JavaScript и React в Aston",
-      "summary": "Удалённое направление для начинающих фронтенд-разработчиков. Вакансия указана для Ростова-на-Дону. Проверьте текущий статус у работодателя.",
+      "title": "Стажировка в Ростелекоме: ИТ и аналитика",
+      "summary": "Программа 2027 года включает разработку и эксплуатацию информационных систем, администрирование серверов и аналитику. Организатор принимает заявки и указывает, что часть позиций полностью удалённая.",
       "type": "internship",
       "topics": [
-        "FRONTEND"
+        "BACKEND",
+        "DEVOPS",
+        "AI_DATA"
       ],
       "format": "online",
       "kind": "open_call",
-      "action_url": "https://hh.ru/vacancy/139570017",
-      "review_by": "2026-11-26T23:59:59+03:00",
-      "conditions": "Обучение в будни в течение рабочего дня по московскому времени."
-    }
+      "conditions": "Для студентов от 3-го курса смежных направлений и выпускников 2020–2026 годов. Занятость от 20 часов в неделю. Уточните наличие удалённых позиций по выбранному направлению.",
+      "courses": [3, 4, 5, 6],
+      "instructions_in_source": true,
+      "review_by": "2026-12-06T23:59:59+03:00"
+    },
+    "checked_on": "2026-11-22"
   },
   {
     "source_url": "https://stepik.org/course/58852/promo",
@@ -48,7 +53,8 @@
       "kind": "announcement",
       "action_url": "https://stepik.org/course/58852/promo",
       "review_by": "2027-01-15T12:00:00+03:00"
-    }
+    },
+    "checked_on": "2026-11-22"
   },
   {
     "source_url": "https://htmlacademy.ru/courses/basic-html-css",
@@ -64,7 +70,8 @@
       "kind": "announcement",
       "action_url": "https://htmlacademy.ru/courses/basic-html-css",
       "review_by": "2027-01-15T12:00:00+03:00"
-    }
+    },
+    "checked_on": "2026-11-22"
   },
   {
     "source_url": "https://contest.yandex.ru/tracks/ml/",
@@ -81,7 +88,8 @@
       "kind": "announcement",
       "action_url": "https://contest.yandex.ru/tracks/ml/",
       "review_by": "2027-01-15T12:00:00+03:00"
-    }
+    },
+    "checked_on": "2026-11-22"
   },
   {
     "source_url": "https://portswigger.net/web-security",
@@ -97,6 +105,43 @@
       "kind": "announcement",
       "action_url": "https://portswigger.net/web-security",
       "review_by": "2027-01-15T12:00:00+03:00"
-    }
+    },
+    "checked_on": "2026-11-22"
+  },
+  {
+    "source_url": "https://kubernetes.io/ru/docs/tutorials/kubernetes-basics/",
+    "card": {
+      "status": "published",
+      "title": "Основы Kubernetes",
+      "summary": "Практическое введение в Kubernetes. Разверните приложение, изучите его работу, масштабирование и обновление.",
+      "type": "learning",
+      "topics": [
+        "DEVOPS"
+      ],
+      "format": "online",
+      "kind": "announcement",
+      "instructions_in_source": true,
+      "review_by": "2027-02-22T23:59:59+03:00"
+    },
+    "checked_on": "2026-11-22"
+  },
+  {
+    "source_url": "https://cs50.harvard.edu/x/",
+    "card": {
+      "status": "published",
+      "title": "Введение в информатику CS50x",
+      "summary": "Открытый курс Гарварда с лекциями и задачами по алгоритмам, Python, SQL и веб-разработке.",
+      "type": "learning",
+      "topics": [
+        "BACKEND",
+        "FRONTEND"
+      ],
+      "format": "online",
+      "kind": "announcement",
+      "conditions": "Материалы доступны на английском. Можно начать без опыта программирования.",
+      "instructions_in_source": true,
+      "review_by": "2027-02-22T23:59:59+03:00"
+    },
+    "checked_on": "2026-11-22"
   }
 ]

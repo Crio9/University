@@ -30,7 +30,7 @@ async def process_pending(
     ids = list(
         await db.scalars(
             select(RawContent.id)
-            .where(RawContent.status == "pending")
+            .where(RawContent.status == "pending", RawContent.opportunity_review.is_(None))
             .order_by(RawContent.id)
             .limit(limit)
         )

@@ -1,4 +1,9 @@
 .git
+.aws
+.agents
+.codex
+AGENTS.md
+CODEX_TASK.md
 .venv
 .venv/
 .venv_backup/
@@ -9,6 +14,7 @@
 *.pyc
 .env
 .env.*
+.envrc
 !.env.example
 review/
 *.zip

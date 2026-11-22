@@ -109,12 +109,25 @@ def test_upgrade_from_either_sprint3_branch_preserves_schedule_and_staff_grants(
                 VALUES (:staff_id, :group_key)
             """), {"staff_id": staff_id, "group_key": group_key})
 
+        command.upgrade(cfg, "0008_opportunities")
+        archive = {"status": "archived", "title": "Отредактированная карточка"}
+        with scoped_engine.begin() as connection:
+            raw_id = connection.execute(text("""
+                INSERT INTO raw_contents (source_type, external_id, raw_text, status, opportunity_review)
+                VALUES ('website', 'legacy', 'Оригинал', 'processed', CAST(:review AS json))
+                RETURNING id
+            """), {"review": json.dumps(archive)}).scalar_one()
+
         command.upgrade(cfg, "head")
         command.upgrade(cfg, "head")  # Reapplying must not erase data.
 
         with scoped_engine.connect() as connection:
             heads = connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
-            assert heads == ["0008_opportunities"]
+            assert heads == ["0009_opportunity_review_origin"]
+            preserved = connection.execute(text("""
+                SELECT opportunity_review, opportunity_edited FROM raw_contents WHERE id = :raw_id
+            """), {"raw_id": raw_id}).one()
+            assert tuple(preserved) == (archive, None)
             linked = connection.execute(text("""
                 SELECT s.id, s.group_key, s.university, s.faculty, s.study_program,
                        s.study_group, s.study_group_id, g.code

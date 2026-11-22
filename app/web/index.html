@@ -55,11 +55,9 @@
       <section id="profile" class="panel" hidden>
         <h1>Мой профиль</h1>
         <form id="profileForm">
-          <label>Факультет ДГТУ<select name="faculty" required></select></label
-          ><label>Направление<select name="program" required></select></label
-          ><label
-            >Курс<select name="course">
-              <option value="">Не указан</option>
+          <label
+            >Курс<select name="course" required>
+              <option value="">Выберите курс</option>
               <option>1</option>
               <option>2</option>
               <option>3</option>
@@ -73,7 +71,7 @@
             <div id="topics"></div>
           </fieldset>
           <fieldset>
-            <legend>Предпочитаемые типы предложений</legend>
+            <legend>Виды возможностей (без выбора — любые)</legend>
             <div id="types"></div>
           </fieldset>
           <button class="primary">Сохранить и открыть ленту</button>

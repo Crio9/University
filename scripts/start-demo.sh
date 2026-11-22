@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ ! -f .env ]]; then
+demo_env=${MYUNI_DEMO_ENV_FILE:-.env.demo}
+if [[ ! -f "$demo_env" ]]; then
   (
     umask 077
     set -o noclobber
-    cat > .env <<EOF
-COMPOSE_PROJECT_NAME=university-student-demo
+    cat > "$demo_env" <<EOF
 ENVIRONMENT=production
 DEBUG=false
+STUDENT_DEMO=true
 POSTGRES_USER=uni
 POSTGRES_DB=uni_service
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 JWT_SECRET=$(openssl rand -hex 32)
-BACKEND_PORT=18001
+BACKEND_PORT=18002
 NVIDIA_API_KEY=
 EOF
   )
@@ -22,8 +23,10 @@ docker_cli=(docker)
 if ! docker info >/dev/null 2>&1; then
   docker_cli=(sudo docker)
 fi
-"${docker_cli[@]}" compose config --quiet
-"${docker_cli[@]}" compose up -d --build --wait
-"${docker_cli[@]}" compose exec -T backend alembic upgrade head
-"${docker_cli[@]}" compose exec -T backend python -m scripts.prepare_demo
-echo "Студенческая площадка: http://$( "${docker_cli[@]}" compose port backend 8000)/"
+compose=("${docker_cli[@]}" compose --env-file "$demo_env" -p "${MYUNI_DEMO_PROJECT:-myuni-defense-demo}")
+"${compose[@]}" config --quiet
+"${compose[@]}" up -d --wait db
+"${compose[@]}" run --rm --no-deps --build -T backend sh -ec 'alembic upgrade head && python -m scripts.prepare_demo'
+"${compose[@]}" up -d --no-build --wait backend
+address=$("${compose[@]}" port backend 8000)
+echo "Студенческая площадка: http://$address/"

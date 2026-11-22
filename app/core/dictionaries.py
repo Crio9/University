@@ -32,6 +32,7 @@ class TagCode(str, enum.Enum):
     FRONTEND = "FRONTEND"
     AI_DATA = "AI_DATA"
     SECURITY = "SECURITY"
+    DEVOPS = "DEVOPS"
     CAREER = "CAREER"
     INTERNSHIP = "INTERNSHIP"
     JOB = "JOB"
@@ -72,6 +73,7 @@ CANONICAL_TAGS: tuple[DictionaryEntry, ...] = (
     DictionaryEntry("FRONTEND", "Frontend"),
     DictionaryEntry("AI_DATA", "AI/Data"),
     DictionaryEntry("SECURITY", "Информационная безопасность"),
+    DictionaryEntry("DEVOPS", "DevOps"),
     DictionaryEntry("CAREER", "Карьера"),
     DictionaryEntry("INTERNSHIP", "Стажировки"),
     DictionaryEntry("JOB", "Вакансии"),

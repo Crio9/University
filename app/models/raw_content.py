@@ -55,6 +55,7 @@ class RawContent(Base):
         nullable=True,
     )
     opportunity_review: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    opportunity_edited: Mapped[bool | None]
     processed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

@@ -5,8 +5,7 @@ from app.schemas.opportunity import OpportunityType
 
 
 class StudentProfileUpdate(BaseModel):
-    # Sprint 3 canonical context: an existing StudyGroup is required for a
-    # filled-in profile. University/faculty/program are derived from it.
+    # Older clients can still send their canonical university context.
     faculty_id: int | None = Field(default=None, gt=0)
     study_program_id: int | None = Field(default=None, gt=0)
     preferred_types: list[OpportunityType] = Field(default_factory=list)
@@ -21,16 +20,16 @@ class StudentProfileUpdate(BaseModel):
     interest_ids: list[int] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def require_group_for_filled_profile(self):
+    def validate_legacy_context(self):
         if (self.faculty_id is None) != (self.study_program_id is None):
             raise ValueError("Select both faculty and program")
-        if self.study_program_id and (self.study_group_id or not self.interest_ids):
-            raise ValueError("Select interests and use a program without a group")
+        if self.study_program_id and self.study_group_id:
+            raise ValueError("Select a program without a group")
         has_text = any(
             value.strip() for value in (self.university, self.faculty, self.study_group, self.study_program)
         )
         if has_text and self.study_group_id is None:
-            raise ValueError("study_group_id is required for a filled-in profile")
+            raise ValueError("study_group_id is required with legacy university fields")
         return self
 
 

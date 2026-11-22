@@ -1,10 +1,12 @@
 from datetime import datetime, time
-from typing import Literal
+from typing import Literal, get_args
 from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, HttpUrl
 
 OpportunityType = Literal["internship", "junior_job", "hackathon", "grant", "event", "learning"]
+OpportunityTopic = Literal["BACKEND", "FRONTEND", "AI_DATA", "SECURITY", "DEVOPS", "RESEARCH"]
+OPPORTUNITY_TOPICS = frozenset(get_args(OpportunityTopic))
 PublicationState = Literal["draft", "published", "rejected", "archived"]
 
 
@@ -16,7 +18,7 @@ class OpportunityFields(BaseModel):
     format: Literal["online", "onsite", "hybrid", "unknown"] = "unknown"
     city: str | None = None
     kind: Literal["open_call", "announcement", "report", "cancelled", "unknown"] = "unknown"
-    topics: list[Literal["BACKEND", "FRONTEND", "AI_DATA", "SECURITY", "RESEARCH"]] = Field(default_factory=list)
+    topics: list[OpportunityTopic] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
     deadline: AwareDatetime | None = None
     event_start: AwareDatetime | None = None

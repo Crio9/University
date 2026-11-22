@@ -25,9 +25,7 @@ class StudentProfile(Base):
     )
     catalog_program_id: Mapped[int | None] = mapped_column(ForeignKey("study_programs.id"))
     preferred_types: Mapped[list | None] = mapped_column(JSON)
-    # Canonical university context. A profile with a filled-in context must be
-    # linked to exactly one StudyGroup; university/faculty/program are then
-    # derived from that group (see app/services/university.py).
+    # Older clients use the group to derive university, faculty and program.
     study_group_id: Mapped[int | None] = mapped_column(
         ForeignKey("study_groups.id", ondelete="RESTRICT"),
         nullable=True,

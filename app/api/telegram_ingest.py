@@ -39,6 +39,7 @@ async def _persist(
                     RawContent.source_type == "telegram",
                     RawContent.external_id.in_(ids[offset : offset + 200]),
                     RawContent.status == "pending",
+                    RawContent.opportunity_review.is_(None),
                 ).order_by(RawContent.id).limit(MAX_AUTO_PROCESS_IDS - len(raw_ids))
             )
             raw_ids.extend(new_ids.all())

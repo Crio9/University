@@ -11,8 +11,8 @@ from app.db.database import get_db
 from app.dependencies.auth import require_roles
 from app.models import RawContent, StudentProfile, Tag
 from app.models.student_interest import student_interests
-from app.schemas.opportunity import ReviewedOpportunity, OpportunityType
-from app.services.university import audience_key
+from app.schemas.opportunity import OpportunityFields, ReviewedOpportunity, OpportunityType
+from app.services.profiles import opportunity_profile_complete
 from app.services.publication import active, publication_error
 
 router = APIRouter(tags=["opportunities"])
@@ -26,7 +26,8 @@ def draft(raw):
         # Invalid provider payloads remain inspectable and editable by staff.
         proposal = (raw.ai_result or {}).get("opportunity")
         try:
-            return ReviewedOpportunity.model_validate(proposal or {})
+            fields = OpportunityFields.model_validate(proposal or {})
+            return ReviewedOpportunity.model_validate(fields.model_dump())
         except ValidationError:
             return ReviewedOpportunity()
     return ReviewedOpportunity.model_validate(data)
@@ -58,26 +59,22 @@ async def review(raw_id: int, changes: dict, _=staff, db: AsyncSession = Depends
         if error:
             raise HTTPException(422, error)
     raw.opportunity_review = card.model_dump(mode="json")
+    raw.opportunity_edited = True
     await db.commit()
     return serialize(raw, card, [])
 
 
 def match(card, profile, topics):
-    unknown = False
-    for allowed, selected in [(card.faculties, profile.faculty), (card.programs, profile.study_program),
-                              (card.courses, profile.course)]:
-        if allowed and selected is None:
-            unknown = True
-        elif allowed and audience_key(str(selected)) not in {audience_key(str(v)) for v in allowed}:
-            return None
+    if card.courses and profile.course not in card.courses:
+        return None
     overlap = sorted(set(card.topics) & topics)
     preferred = card.type in (profile.preferred_types or [])
     reasons = [f"По интересу {topic}" for topic in overlap]
     if preferred:
         reasons.append("Вы выбрали этот тип возможности")
-    if unknown:
+    if card.faculties or card.programs:
         reasons.append("Уточните условия участия")
-    return unknown, 2 * len(overlap) + int(preferred), reasons
+    return 2 * len(overlap) + int(preferred), reasons
 
 
 @router.get("/opportunities")
@@ -87,7 +84,7 @@ async def catalog(view: Literal["personalized", "all"] = "personalized", type: O
     profile = await db.get(StudentProfile, user.id)
     topics = set(await db.scalars(select(Tag.code).join(student_interests, student_interests.c.tag_id == Tag.id)
                                   .where(student_interests.c.student_id == user.id)))
-    complete = bool(profile and (profile.catalog_program_id or profile.study_group_id) and topics)
+    complete = profile is not None and opportunity_profile_complete(profile.course, topics)
     now = datetime.now(timezone.utc)
     ranked = []
     if view == "all" or complete:
@@ -95,15 +92,15 @@ async def catalog(view: Literal["personalized", "all"] = "personalized", type: O
             card = draft(raw)
             if not active(card, now) or type and type != card.type:
                 continue
-            matched = match(card, profile, topics) if view == "personalized" else (False, 0, [])
+            matched = match(card, profile, topics) if view == "personalized" else (0, [])
             if matched is None:
                 continue
-            unknown, score, reasons = matched
+            score, reasons = matched
             urgent = card.deadline and card.deadline <= now + timedelta(days=7)
             stamp = raw.source_published_at or raw.created_at
             if stamp.tzinfo is None:
                 stamp = stamp.replace(tzinfo=timezone.utc)
-            key = (unknown, -score, card.deadline.timestamp() if urgent else float("inf"), -stamp.timestamp(), raw.id)
+            key = (-score, card.deadline.timestamp() if urgent else float("inf"), -stamp.timestamp(), raw.id)
             ranked.append((key, serialize(raw, card, reasons)))
     ranked.sort(key=lambda pair: pair[0])
     return {"profile_complete": complete, "items": [item for _, item in ranked[offset:offset + limit]]}
@@ -112,6 +109,9 @@ async def catalog(view: Literal["personalized", "all"] = "personalized", type: O
 @router.get("/opportunities/{raw_id}")
 async def detail(raw_id: int, _=student, db: AsyncSession = Depends(get_db)):
     raw = await db.get(RawContent, raw_id)
-    if raw is None or not active(draft(raw), datetime.now(timezone.utc)):
+    if raw is None or raw.opportunity_review is None:
         raise HTTPException(404, "Opportunity unavailable")
-    return serialize(raw, draft(raw), [])
+    card = draft(raw)
+    if not active(card, datetime.now(timezone.utc)):
+        raise HTTPException(404, "Opportunity unavailable")
+    return serialize(raw, card, [])

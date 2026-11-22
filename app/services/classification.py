@@ -102,6 +102,7 @@ async def process_raw_content(
         result = validate_payload(payload)
         if result.opportunity is not None:
             raw.opportunity_review = classify_publication(raw, result.opportunity).model_dump(mode="json")
+            raw.opportunity_edited = False
             raw.status = RawContentStatus.PROCESSED.value
             raw.processing_error = None
             raw.processed_at = datetime.now(timezone.utc)
