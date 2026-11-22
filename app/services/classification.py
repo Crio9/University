@@ -36,15 +36,22 @@ class RawContentClassifier:
         self.provider = provider
 
     async def classify(self, raw: RawContent) -> AIClassificationResult:
-        published_at = raw.source_published_at or raw.created_at
+        metadata = raw.ingest_metadata or {}
+        published_at = raw.source_published_at
+        if not published_at and not metadata.get("catalog_source"):
+            published_at = raw.created_at
         if published_at is not None and published_at.tzinfo is None:
             published_at = published_at.replace(tzinfo=timezone.utc)
         return await self.provider.classify(
-            title=_derive_title(raw.raw_text),
+            title=metadata.get("title") or _derive_title(raw.raw_text),
             content=raw.raw_text,
             context={
                 "source_type": raw.source_type,
                 "source_url": raw.source_url,
+                "links": metadata.get("links", []),
+                "registration": metadata.get("registration"),
+                "starts_at": metadata.get("starts_at"),
+                "ends_at": metadata.get("ends_at"),
                 "published_at": (
                     published_at.isoformat() if published_at is not None else None
                 ),
@@ -108,6 +115,8 @@ async def process_raw_content(
             raw.processed_at = datetime.now(timezone.utc)
             await db.flush()
             return raw
+        if (raw.ingest_metadata or {}).get("catalog_source"):
+            raise NeedsReview("No student opportunity identified")
         normalized = await normalize_classification(result.model_dump(), db=db)
         if normalized.category is None or not normalized.is_fully_resolved:
             raise NeedsReview(

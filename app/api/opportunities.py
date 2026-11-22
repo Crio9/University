@@ -12,8 +12,9 @@ from app.dependencies.auth import require_roles
 from app.models import RawContent, StudentProfile, Tag
 from app.models.student_interest import student_interests
 from app.schemas.opportunity import OpportunityFields, ReviewedOpportunity, OpportunityType
+from app.services.announcement_identity import announcement_key, event_key
 from app.services.profiles import opportunity_profile_complete
-from app.services.publication import active, publication_error
+from app.services.publication import active, automatic_publication_reasons, publication_error
 
 router = APIRouter(tags=["opportunities"])
 staff = Depends(require_roles("staff", "admin"))
@@ -41,8 +42,24 @@ def serialize(raw, card, reasons):
 @router.get("/staff/opportunities")
 async def review_queue(_=staff, db: AsyncSession = Depends(get_db)):
     rows = await db.scalars(select(RawContent).order_by(RawContent.id.desc()))
-    return [dict(serialize(raw, draft(raw), []), original=raw.raw_text,
-                 metadata=raw.ingest_metadata, processing_status=raw.status) for raw in rows]
+    result = []
+    for raw in rows:
+        card = draft(raw)
+        reasons = []
+        if card.status == "draft":
+            if raw.status == "failed":
+                reasons = ["classification_failed"]
+            elif raw.status == "pending" and raw.opportunity_review is None:
+                reasons = ["awaiting_classification"]
+            elif not card.type:
+                reasons = ["not_an_open_opportunity"]
+            else:
+                reasons = automatic_publication_reasons(raw, card) or ["editorial_review_required"]
+        result.append(dict(serialize(raw, card, []), original=raw.raw_text,
+                           metadata=raw.ingest_metadata, processing_status=raw.status,
+                           processing_error=raw.processing_error, publication_reasons=reasons,
+                           announcement_key=announcement_key(raw)))
+    return result
 
 
 @router.patch("/staff/opportunities/{raw_id}")
@@ -77,6 +94,20 @@ def match(card, profile, topics):
     return 2 * len(overlap) + int(preferred), reasons
 
 
+async def active_records(db, now):
+    rows = await db.scalars(select(RawContent).where(RawContent.opportunity_review.is_not(None)))
+    records = {}
+    for raw in rows:
+        card = draft(raw)
+        if not active(card, now):
+            continue
+        key = announcement_key(raw) or raw.id
+        rank = (not bool(event_key(raw.source_url)), raw.opportunity_edited is not True, raw.id)
+        if key not in records or rank < records[key][0]:
+            records[key] = (rank, raw, card)
+    return records
+
+
 @router.get("/opportunities")
 async def catalog(view: Literal["personalized", "all"] = "personalized", type: OpportunityType | None = None,
                   limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
@@ -88,9 +119,8 @@ async def catalog(view: Literal["personalized", "all"] = "personalized", type: O
     now = datetime.now(timezone.utc)
     ranked = []
     if view == "all" or complete:
-        for raw in await db.scalars(select(RawContent).where(RawContent.opportunity_review.is_not(None))):
-            card = draft(raw)
-            if not active(card, now) or type and type != card.type:
+        for _, raw, card in (await active_records(db, now)).values():
+            if type and type != card.type:
                 continue
             matched = match(card, profile, topics) if view == "personalized" else (0, [])
             if matched is None:
@@ -112,6 +142,9 @@ async def detail(raw_id: int, _=student, db: AsyncSession = Depends(get_db)):
     if raw is None or raw.opportunity_review is None:
         raise HTTPException(404, "Opportunity unavailable")
     card = draft(raw)
-    if not active(card, datetime.now(timezone.utc)):
+    now = datetime.now(timezone.utc)
+    if not active(card, now):
         raise HTTPException(404, "Opportunity unavailable")
+    if key := announcement_key(raw):
+        _, raw, card = (await active_records(db, now))[key]
     return serialize(raw, card, [])

@@ -27,6 +27,7 @@ class OpportunityFields(BaseModel):
     faculties: list[str] = Field(default_factory=list)
     programs: list[str] = Field(default_factory=list)
     conditions: str = ""
+    action_url: HttpUrl | None = None
 
     def event_cutoff(self):
         if self.event_end or not self.event_start:
@@ -37,7 +38,6 @@ class OpportunityFields(BaseModel):
 
 class ReviewedOpportunity(OpportunityFields):
     status: PublicationState = "draft"
-    action_url: HttpUrl | None = None
     contact: str | None = None
     instructions_in_source: bool = False
     review_by: AwareDatetime | None = None

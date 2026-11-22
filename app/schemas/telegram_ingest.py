@@ -1,7 +1,7 @@
 """Telegram ingestion request/response contracts, including bulk import."""
 from datetime import datetime
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, HttpUrl, field_validator, model_validator
 
 from app.services.telegram_source import clean_channel, MAX_SYNC_LIMIT
 
@@ -36,6 +36,7 @@ class TelegramImportItem(BaseModel):
     message_id: int = Field(gt=0)
     text: str = Field(min_length=1, max_length=200000)
     published_at: datetime | None = None
+    links: list[HttpUrl] = Field(default_factory=list, max_length=30)
 
 
 class TelegramImportRequest(BaseModel):
@@ -54,3 +55,4 @@ class TelegramSyncResponse(BaseModel):
     received: int
     inserted: int
     duplicates: int
+    errors: dict[str, str] = Field(default_factory=dict)

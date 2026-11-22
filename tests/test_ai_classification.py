@@ -94,9 +94,11 @@ async def test_nvidia_request_and_response_contract(monkeypatch, model):
         assert "CAREER" in payload["messages"][0]["content"]
         user = json.loads(payload["messages"][1]["content"])
         assert user["source_context"]["published_at"] == "2026-10-25T10:00:00Z"
+        response = valid_result(opportunity={"type": "internship", "title": None,
+                                             "summary": None, "conditions": None})
         return httpx.Response(
             200,
-            json={"choices": [{"message": {"content": json.dumps(valid_result())}}]},
+            json={"choices": [{"message": {"content": json.dumps(response)}}]},
         )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
@@ -105,6 +107,9 @@ async def test_nvidia_request_and_response_contract(monkeypatch, model):
         )
     assert result.target_audience.course == [3, 4]
     assert result.confidence == 0.93
+    assert result.opportunity.title == "Стажировка"
+    assert result.opportunity.summary == result.summary
+    assert result.opportunity.conditions == ""
 
 
 @pytest.mark.asyncio

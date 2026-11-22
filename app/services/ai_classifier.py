@@ -70,7 +70,10 @@ SYSTEM_PROMPT += (
     "Для итогов и отмены укажи report или cancelled. Формат unknown при отсутствии сведений. "
     "Не додумывай географию и ограничения. Даты со смещением часового пояса. "
     "Для opportunity.deadline бери только прямо указанный конец приёма заявок. "
-    "Если срок неоднозначен, верни null. "
+    "Если срок неоднозначен, верни null. Заполни opportunity.faculties, programs и courses "
+    "по всем явным ограничениям. action_url — только явно указанная ссылка на участие; иначе null. "
+    "title и summary должны быть непустыми строками, conditions — строкой или пустой строкой. "
+    "Прошедшее профильное мероприятие можно вернуть как opportunity с kind=report. "
     + json.dumps(OpportunityFields.model_json_schema(), ensure_ascii=False)
 )
 
@@ -123,6 +126,15 @@ class NVIDIAAIProvider:
             ) as client:
                 data = await self._request(client, payload)
         result = json.loads(data["choices"][0]["message"]["content"])
+        if isinstance(result, dict) and isinstance(result.get("opportunity"), dict):
+            opportunity = result["opportunity"]
+            # A null optional description from the provider is equivalent to an omitted field.
+            if opportunity.get("title") is None:
+                opportunity["title"] = title[:255]
+            if opportunity.get("summary") is None and isinstance(result.get("summary"), str):
+                opportunity["summary"] = result["summary"][:2000]
+            if opportunity.get("conditions") is None:
+                opportunity["conditions"] = ""
         return AIClassificationResult.model_validate(result)
 
     async def _request(self, client, payload):

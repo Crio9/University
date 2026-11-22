@@ -15,7 +15,8 @@ OPEN_REGISTRATION = re.compile(
     r"|(?:уже\s+)?можно\s+(?:подать заявку|зарегистрироваться)|принимаем заявки)\b"
 )
 UNAVAILABLE_REGISTRATION = re.compile(
-    r"\b(?:закрыт\w*|заверш[а-яё]+|приостановлен\w*|отмен[её]н\w*|подведены итоги"
+    r"\b(?:закрыт\w*|заверш[её]н\w*|завершил\w*|приостановлен\w*|отмен[её]н\w*|подведены итоги"
+    r"|билеты закончились|мест нет|регистрация недоступна"
     r"|откро[а-яё]+|открыва[а-яё]+|будет открыт\w*|стартует|начн[её]тся|ещ[её] не|пока не"
     r"|не открыт\w*|не начался|не принима[а-яё]+|открытие регистрации)\b"
     rf"|\b{REGISTRATION}(?:\s+открыт[аы]?)?\s*[:—–-]?\s+с\s+\d"
@@ -26,7 +27,7 @@ MONTHS = (
 )
 DEADLINE = re.compile(
     rf"\b(?:{REGISTRATION}|регистраци[яию]|подать заявку|зарегистрироваться|заявки)"
-    r"(?:\s+(?:открыт[аы]?|принимаются|можно))?\s*[:—–-]?\s*до\s+"
+    r"(?:(?:\s+(?:открыт[аы]?|принимаются|можно))?\s*[:—–-]?\s*до\s+|\s+завершается\s+)"
     r"(?:(?P<iso>\d{4}-\d{2}-\d{2})|(?P<numeric>\d{1,2}\.\d{1,2}\.\d{4})|"
     r"(?P<day>\d{1,2})\s+(?P<month>" + "|".join(MONTHS) + r")\s+(?P<year>\d{4}))\b"
     r"(?:\s*(?:г\.(?=\s|$)|года\b))?"
@@ -81,18 +82,59 @@ def confirmed_deadline(text, deadline):
     return source_deadlines == {deadline}
 
 
-def classify_publication(raw, proposal):
-    card = ReviewedOpportunity.model_validate(proposal.model_dump())
+def automatic_publication_reasons(raw, card):
     text = raw.raw_text.casefold()
+    metadata = getattr(raw, "ingest_metadata", None) or {}
+    reasons = []
     # Do not infer remote participation from online registration alone.
     remote = re.search(r"(?:онлайн[- ](?:хакатон|стажировка|курс|лекция|митап|семинар|формат)|(?:формат|участие|пройд[её]т|работа)\s*[:—–-]?\s*(?:полностью\s+)?(?:онлайн|удал[её]нно)|полностью онлайн)", text)
-    local = re.search(r"ростов[ае]?-на-дону", text)
-    location_confirmed = remote if card.format == "online" else local
-    if (location_confirmed and OPEN_REGISTRATION.search(text)
-            and not UNAVAILABLE_REGISTRATION.search(text)
-            and not (card.event_start or card.event_end)
-            and confirmed_deadline(text, card.deadline)):
-        candidate = card.model_copy(update={"status": "published", "instructions_in_source": True})
-        if publication_error(candidate, raw.source_url) is None:
-            return candidate
-    return card
+    local = audience_key(card.city or "") == "ростов-на-дону" and re.search(r"ростов[ае]?-на-дону", text)
+    if not (remote if card.format == "online" else local and card.format in ("onsite", "hybrid")):
+        reasons.append("location_unconfirmed")
+    if card.kind not in ("open_call", "announcement"):
+        reasons.append("not_an_open_opportunity")
+    now = datetime.now(timezone.utc)
+    if any(value and value < now for value in (card.deadline, card.event_cutoff())):
+        reasons.append("expired")
+    if UNAVAILABLE_REGISTRATION.search(text) or metadata.get("registration") in ("closed", "cancelled", "not_started"):
+        reasons.append("registration_unavailable_or_ambiguous")
+    elif not OPEN_REGISTRATION.search(text):
+        reasons.append("open_registration_unconfirmed")
+    if not confirmed_deadline(text, card.deadline):
+        reasons.append("deadline_missing" if card.deadline is None else "deadline_unconfirmed")
+    for value, field in ((card.event_start, "starts_at"), (card.event_end, "ends_at")):
+        if value and value != source_datetime(metadata.get(field)):
+            reasons.append("event_dates_need_review")
+            break
+    if metadata.get("catalog_source"):
+        audience = (getattr(raw, "ai_result", None) or {}).get("target_audience") or {}
+        names = card.faculties + card.programs
+        if (audience.get("group") or not set(audience.get("course") or []).issubset(card.courses)
+                or not set(audience.get("faculty") or []).issubset(card.faculties)
+                or not set(audience.get("program") or []).issubset(card.programs)
+                or any(audience_key(name) not in audience_key(text) for name in names)
+                or card.courses and not re.search(r"курс[аеуыов]*", text)):
+            reasons.append("audience_needs_review")
+        links = set(metadata.get("links") or [])
+        if getattr(raw, "source_type", None) != "telegram":
+            links.add(raw.source_url)
+        if not card.action_url or str(card.action_url) not in links:
+            reasons.append("action_link_unconfirmed")
+    candidate = card.model_copy(update={"status": "published", "instructions_in_source": True})
+    if not reasons and publication_error(candidate, raw.source_url):
+        reasons.append("publication_requirements_unmet")
+    return reasons
+
+
+def source_datetime(value):
+    try:
+        return datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def classify_publication(raw, proposal):
+    card = ReviewedOpportunity.model_validate(proposal.model_dump())
+    if automatic_publication_reasons(raw, card):
+        return card
+    return card.model_copy(update={"status": "published", "instructions_in_source": True})

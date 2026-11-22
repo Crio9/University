@@ -72,12 +72,21 @@ async def sync_telegram(
         async with limit:
             return await fetch_channel_messages(channel, data.limit)
 
-    try:
-        pages = await asyncio.gather(*(fetch_one(channel) for channel in channels))
-        messages = [item for page in pages for item in page]
-    except TelegramFetchError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return await _persist(db, channels, messages, background_tasks, session_factory)
+    pages = await asyncio.gather(*(fetch_one(channel) for channel in channels), return_exceptions=True)
+    messages, errors = [], {}
+    for channel, page in zip(channels, pages):
+        if isinstance(page, TelegramFetchError):
+            errors[channel] = str(page)
+        elif isinstance(page, BaseException):
+            raise page
+        elif not page:
+            errors[channel] = "No public text messages returned"
+        else:
+            messages.extend(page)
+    if len(errors) == len(channels) and all(isinstance(page, TelegramFetchError) for page in pages):
+        raise HTTPException(status_code=502, detail=next(iter(errors.values())))
+    result = await _persist(db, channels, messages, background_tasks, session_factory)
+    return result.model_copy(update={"errors": errors})
 
 
 @router.post("/import", response_model=TelegramSyncResponse)
@@ -90,7 +99,8 @@ async def import_telegram(
 ) -> TelegramSyncResponse:
     """Import up to 1000 previously extracted messages as JSON."""
     messages = [
-        TelegramMessage(data.channel, item.message_id, item.text, item.published_at)
+        TelegramMessage(data.channel, item.message_id, item.text, item.published_at,
+                        tuple(str(link) for link in item.links))
         for item in data.messages
     ]
     return await _persist(db, [data.channel], messages, background_tasks, session_factory)
