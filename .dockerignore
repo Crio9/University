@@ -19,3 +19,5 @@ review/
 *.zip
 *.log
 .DS_Store
+
+/.local/

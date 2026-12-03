@@ -2,12 +2,12 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$root"
-demo_env=${MYUNI_DEMO_ENV_FILE:-.env.demo}
+demo_env=${MYUNI_DEMO_ENV_FILE:-.env}
 [[ "$demo_env" = /* ]] || demo_env="$root/$demo_env"
 project=${MYUNI_DEMO_PROJECT:-myuni-defense-demo}
 volume="${project}_postgres_data"
-nvidia_env="$root/.env.demo.nvidia"
-accounts_file="$root/.env.demo.accounts.$project"
+accounts_dir="$root/.local/accounts"
+accounts_file="$accounts_dir/$project.json"
 
 fail() {
   printf 'MyUni: %s\n' "$1" >&2
@@ -16,6 +16,9 @@ fail() {
 
 [[ -f "$root/compose.yaml" ]] || fail "Файл Compose не найден: $root/compose.yaml"
 [[ "$project" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || fail "Недопустимое имя проекта: $project"
+if [[ -z ${MYUNI_DEMO_ENV_FILE:-} && -f "$root/.env.demo" ]]; then
+  fail "Обнаружена прежняя конфигурация .env.demo. Перенесите её по инструкции docs/student-demo.md."
+fi
 env_dir=$(dirname -- "$demo_env")
 [[ -d "$env_dir" ]] || fail "Каталог $env_dir не найден (файл настроек $demo_env)."
 if [[ -e "$demo_env" || -L "$demo_env" ]]; then
@@ -65,15 +68,6 @@ for key in COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_PROJECT_NAME COMPOSE_REMOVE_OR
 done
 compose=("${compose_env[@]}" "${docker_cli[@]}" compose --project-directory "$root" \
   -f "$root/compose.yaml" --env-file "$demo_env" -p "$project")
-if [[ -e "$nvidia_env" || -L "$nvidia_env" ]]; then
-  [[ -f "$nvidia_env" && -r "$nvidia_env" ]] && awk '
-    /^[[:space:]]*($|#)/ { next }
-    /^NVIDIA_API_KEY=[a-zA-Z0-9_.-]+$/ { keys++; next }
-    { invalid = 1 }
-    END { exit (invalid || keys != 1) }
-  ' "$nvidia_env" || fail "В $nvidia_env нужна одна строка NVIDIA_API_KEY со значением."
-  compose+=(--env-file "$nvidia_env")
-fi
 "${compose[@]}" config --quiet
 "${compose[@]}" up -d --no-recreate --wait db
 db_id=$("${compose[@]}" ps -q db)
@@ -84,6 +78,7 @@ volume=$("${docker_cli[@]}" inspect --format \
 account_input=/dev/null
 seed_args=()
 if [[ ${MYUNI_DEMO_ACCOUNTS:-1} != 0 ]]; then
+  mkdir -p -m 700 "$accounts_dir"
   if [[ ! -e "$accounts_file" && ! -L "$accounts_file" ]]; then
     suffix=$(openssl rand -hex 8)
     student_password=$(openssl rand -hex 20)
