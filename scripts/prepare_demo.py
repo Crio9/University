@@ -47,7 +47,7 @@ async def prepare_accounts(db: AsyncSession, accounts: dict[str, LoginRequest]):
 
 
 async def prepare(accounts: dict[str, LoginRequest] | None = None):
-    entries = json.loads((Path(__file__).resolve().parents[1] / "examples" / "starter-catalog.json").read_text())
+    entries = json.loads((Path(__file__).resolve().parents[1] / "data" / "starter-catalog.json").read_text())
     async with AsyncSessionLocal.begin() as db:
         if db.get_bind().dialect.name == "postgresql":
             await db.execute(text("SELECT pg_advisory_xact_lock(220618001)"))

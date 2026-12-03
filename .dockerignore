@@ -3,7 +3,6 @@
 .agents
 .codex
 AGENTS.md
-CODEX_TASK.md
 .venv
 .venv/
 .venv_backup/
