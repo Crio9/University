@@ -1,7 +1,8 @@
-"""Staff/admin endpoints for public Telegram previews and JSON fallback."""
+"""Import Telegram previews and staff-provided message snapshots."""
 import asyncio
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,11 +11,12 @@ from app.dependencies.auth import require_roles
 from app.models.user import User
 from app.models.raw_content import RawContent
 from app.schemas.telegram_ingest import TelegramImportRequest, TelegramSyncRequest, TelegramSyncResponse
-from app.services.telegram_source import TelegramFetchError, TelegramMessage, fetch_channel_messages
+from app.services.telegram_source import TelegramFetchError, TelegramMessage, clean_channel, fetch_channel_messages
 from app.services.telegram_storage import store_telegram_messages
 from app.services.processing import get_processing_session_factory, process_raw_ids
 
 router = APIRouter(prefix="/ingest", tags=["ingest"])
+student_router = APIRouter(prefix="/student/sources", tags=["student sources"])
 require_staff = require_roles("staff", "admin")
 MAX_AUTO_PROCESS_IDS = 100  # Larger imports remain durable and can use /process-pending.
 
@@ -104,3 +106,27 @@ async def import_telegram(
         for item in data.messages
     ]
     return await _persist(db, [data.channel], messages, background_tasks, session_factory)
+
+
+class StudentTelegramSource(BaseModel):
+    username: str
+
+    @field_validator("username")
+    @classmethod
+    def normalize_username(cls, value: str) -> str:
+        return clean_channel(value)
+
+
+@student_router.post("/telegram/sync", response_model=TelegramSyncResponse)
+async def sync_student_telegram(
+    data: StudentTelegramSource,
+    background_tasks: BackgroundTasks,
+    _student: User = Depends(require_roles("student")),
+    db: AsyncSession = Depends(get_db),
+    session_factory=Depends(get_processing_session_factory),
+) -> TelegramSyncResponse:
+    try:
+        messages = await fetch_channel_messages(data.username, limit=20)
+    except TelegramFetchError as exc:
+        raise HTTPException(502, "Не удалось прочитать публичные сообщения Telegram") from exc
+    return await _persist(db, [data.username], messages, background_tasks, session_factory)

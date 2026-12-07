@@ -12,7 +12,7 @@ from app.api.posts import router as posts_router
 # Импорт и редакционная обработка
 from app.api.catalog_ingest import router as catalog_ingest_router
 from app.api.ingest import router as ingest_router
-from app.api.telegram_ingest import router as telegram_ingest_router
+from app.api.telegram_ingest import router as telegram_ingest_router, student_router as student_sources_router
 
 # Сервисы для студентов и сотрудников
 from app.api.appeals import router as appeals_router
@@ -54,6 +54,7 @@ api_router.include_router(catalog_ingest_router)
 # Импорт из Telegram (staff/admin); endpoints /ingest/sync и /ingest/import
 # текущий веб-интерфейс не вызывает.
 api_router.include_router(telegram_ingest_router)
+api_router.include_router(student_sources_router)
 
 # /schedule/me и /schedule/group — чтение расписания; POST/PATCH и
 # /schedule/access/grant — управление по ролям. Текущий UI не вызывает.
