@@ -13,14 +13,14 @@ from app.services.student_sources import text_links
 CLOSED = re.compile(
     r"подведены итоги|итоги\s+(?:хакатона|конкурса)|состоялся\s+(?:хакатон|митап)|"
     r"(?:регистраци\w*|при[её]м заявок|набор)\s+(?:уже\s+|будет\s+)?"
-    r"(?:закрыт\w*|заверш[её]н\w*|отмен[её]н\w*|откроется|начнётся)|"
+    r"(?:закрыт\w*|закрыл\w*|заверш[её]н\w*|завершил\w*|отмен[её]н\w*|откроется|начн[её]тся)|"
     r"вакансия\s+закрыта|мест\s+нет|билеты\s+закончились|не\s+принимаем\s+заявки|"
     r"закрыли\s+(?:регистрацию|набор)|спасибо\s+участникам|ищу\s+работу",
     re.I,
 )
 INVITATION = re.compile(
     r"\b(?:приглашаем|набираем|наб[оё]р|ищем|регистрация|зарегистрируй\w*|зарегистрироваться|"
-    r"отклик(?:нуться|айтесь)|принимаем|подать заявку|записаться|вакансия|vacancy|hiring|job opening)\b",
+    r"отклик(?:нуться|айтесь)|принимаем|подать заявку|записаться|hiring|job opening)\b",
     re.I,
 )
 KINDS = {
@@ -39,10 +39,11 @@ TOPICS = {
     "DEVOPS": r"devops|kubernetes|\bdocker\b|администрирован",
     "RESEARCH": r"исследован|научн",
 }
+JOB_HEADING = re.compile(r"^\W*(?:#?вакансия\b|vacancy\b)", re.I)
 SHORT_DEADLINE = re.compile(
     r"(?:регистраци\w*|при[её]м заявок|подать заявку|откликнуться|заявки)"
     r"\s*(?:открыт[аы]?\s*)?[:—–-]?\s*до\s+(\d{1,2})\s+(" + "|".join(MONTHS)
-    + r")\b(?!\s+\d{4})",
+    + r")\b(?!\s+\d{4})(?:\s+в\s+(\d{1,2}):(\d{2})\s*(?:мск\b)?)?",
 )
 COURSES = re.compile(r"(?:только|для|студент\w*)\s+(?:студент\w*\s+)?(первого|второго|третьего|четв[её]ртого|пятого|шестого|[1-6](?:\s*[-–,и]\s*[1-6])?)(?:-го)?\s+курс")
 COURSE_WORDS = ("первого", "второго", "третьего", "четвертого", "пятого", "шестого")
@@ -64,6 +65,9 @@ def valid_url(value):
 def source_deadline(text, published):
     deadlines = set()
     for match in DEADLINE.finditer(text):
+        tail = text[match.end():]
+        if re.match(r"[\s,(+-]*?(?:utc\b|gmt\b|по\s+(?!моск)|\d|в\s+\d)", tail):
+            continue
         try:
             if match["iso"]:
                 value = datetime.fromisoformat(match["iso"])
@@ -83,7 +87,8 @@ def source_deadline(text, published):
             day = baseline.replace(month=MONTHS.index(match[2]) + 1, day=int(match[1]))
             if baseline.month == 12 and day.month == 1:
                 day = day.replace(year=day.year + 1)
-            deadlines.add(datetime.combine(day.date(), time(23, 59, 59), MOSCOW))
+            cutoff = time(int(match[3]), int(match[4])) if match[3] else time(23, 59, 59)
+            deadlines.add(datetime.combine(day.date(), cutoff, MOSCOW))
         except ValueError:
             continue
     # Multiple dates in an announcement may describe different stages.
@@ -118,6 +123,8 @@ def extracted_card(raw, now):
         return None
 
     contents = raw.raw_text.casefold()
+    lines = [line.strip() for line in raw.raw_text.splitlines() if line.strip()]
+    heading = lines[0] if lines else ""
     metadata = raw.ingest_metadata or {}
     published = utc(raw.source_published_at)
     if CLOSED.search(contents) or metadata.get("registration") in ("closed", "cancelled", "not_started"):
@@ -136,7 +143,8 @@ def extracted_card(raw, now):
     ]
     if not kind or not topics:
         return None
-    if not trusted and not (INVITATION.search(contents) or OPEN_REGISTRATION.search(contents)):
+    if not trusted and not (INVITATION.search(contents) or OPEN_REGISTRATION.search(contents)
+                            or kind == "junior_job" and JOB_HEADING.search(heading)):
         return None
 
     deadline = reviewed.deadline if trusted and reviewed.deadline else source_deadline(contents, published)
@@ -158,10 +166,20 @@ def extracted_card(raw, now):
         elif len(links) == 1 and APPLY.search(raw.raw_text):
             action = valid_url(links[0])
 
-    title = metadata.get("title") or next((line.strip() for line in raw.raw_text.splitlines() if line.strip()), "")
+    title = (metadata.get("title") or heading)[:110]
+    description = []
+    for line in lines[1:]:
+        for link in text_links(line):
+            line = line.replace(link, "")
+        line = line.strip()
+        if line and not (APPLY.search(line) and line.endswith(":")):
+            description.append(line)
+    summary = " ".join(description)[:340].strip()
+    if not summary and len(heading) > len(title):
+        summary = heading[len(title):].strip()
     base = reviewed or ReviewedOpportunity()
     return base.model_copy(update={
-        "title": base.title or title[:110], "summary": base.summary or raw.raw_text[:340].strip(),
+        "title": base.title or title, "summary": base.summary or summary,
         "kind": "open_call", "type": kind, "topics": topics, "deadline": deadline,
         "action_url": action, "instructions_in_source": True,
         "courses": sorted(set(base.courses) | set(course_rules(contents))),

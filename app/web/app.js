@@ -169,12 +169,13 @@ function card(c, daily = false) {
   article.append(
     text(
       "div",
-      [types[c.type], formats[c.format], c.city].filter(Boolean).join(" · "),
+      [types[c.type], daily && c.format === "unknown" ? null : formats[c.format], c.city]
+        .filter(Boolean).join(" · "),
       "meta",
     ),
     text("h2", c.title),
-    text("p", c.summary),
   );
+  if (c.summary) article.append(text("p", c.summary));
   if (c.deadline)
     article.append(
       text(
