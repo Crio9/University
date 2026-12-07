@@ -1,6 +1,9 @@
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from sqlalchemy import select
 
+from app.models import Tag
 from app.models.raw_content import RawContent
 from app.services.telegram_source import TelegramFetchError, TelegramMessage
 from tests.test_ingest import env  # noqa: F401 - pytest fixture
@@ -49,3 +52,64 @@ async def test_student_collection_distinguishes_empty_from_unavailable(env, monk
     assert failed.status_code == 502
     invalid = await client.post(SYNC_PATH, json={"username": "https://example.org/"}, headers=headers)
     assert invalid.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_shortlist_filters_selected_sources_course_and_topic(env):
+    now = datetime.now(timezone.utc)
+    client, headers = env["client"], env["student"]
+    shortlist = "/api/v1/student/shortlist?telegram=@IT_61JOB"
+    assert (await client.get(shortlist, headers=headers)).json() == {
+        "profile_complete": False, "items": [],
+    }
+
+    async with env["Session"].begin() as db:
+        topic_id = await db.scalar(select(Tag.id).where(Tag.code == "AI_DATA"))
+        for index, (channel, title, change) in enumerate([
+            ("it_61job", "Встреча", {}),
+            ("it_61job", "Практика", {"courses": [1], "action_url": "https://example.org/contact"}),
+            ("it_61job", "Обсуждение", {"kind": "report"}),
+            ("it_61job", "Закрытый набор", {"deadline": (now - timedelta(days=1)).isoformat()}),
+            ("it_61job", "Другая тема", {"topics": ["DEVOPS"]}),
+            ("other_channel", "Другая площадка", {}),
+            ("itx61job", "Похожее имя", {}),
+        ], start=1):
+            db.add(RawContent(
+                source_type="telegram", external_id=f"{channel}:{index}", raw_text=title,
+                source_url=f"https://t.me/{channel}/{index}",
+                opportunity_review={
+                    "title": title, "type": "event", "kind": "open_call", "topics": ["AI_DATA"],
+                    "status": "published", "action_url": "https://example.org/meeting",
+                    "deadline": (now + timedelta(days=index)).isoformat(), **change,
+                },
+            ))
+
+    profile = "/api/v1/profile/student"
+    third = await client.put(profile, headers=headers, json={"course": 3, "interest_ids": [topic_id]})
+    assert third.status_code == 200
+    items = (await client.get(shortlist, headers=headers)).json()["items"]
+    assert [(item["title"], item["action_url"]) for item in items] == [
+        ("Встреча", "https://example.org/meeting"),
+    ]
+
+    first = await client.put(profile, headers=headers, json={"course": 1})
+    assert first.status_code == 200
+    items = (await client.get(shortlist, headers=headers)).json()["items"]
+    assert [item["title"] for item in items] == ["Встреча", "Практика"]
+    assert items[1]["action_url"] == "https://example.org/contact"
+
+    async with env["Session"].begin() as db:
+        for index in range(10, 14):
+            db.add(RawContent(
+                source_type="telegram", external_id=f"it_61job:{index}", raw_text=f"Набор {index}",
+                source_url=f"https://t.me/it_61job/{index}",
+                opportunity_review={
+                    "title": f"Набор {index}", "type": "internship", "kind": "open_call",
+                    "topics": ["AI_DATA"], "status": "published", "instructions_in_source": True,
+                    "deadline": (now + timedelta(days=index)).isoformat(),
+                },
+            ))
+    preferred = await client.put(profile, headers=headers, json={"preferred_types": ["internship"]})
+    assert preferred.status_code == 200
+    items = (await client.get(shortlist, headers=headers)).json()["items"]
+    assert [item["title"] for item in items] == ["Набор 10", "Набор 11", "Набор 12"]

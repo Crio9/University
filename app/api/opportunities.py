@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
@@ -17,6 +17,7 @@ from app.services import classification
 from app.services.processing import awaiting_classification
 from app.services.profiles import opportunity_profile_complete
 from app.services.publication import active, automatic_publication_reasons, publication_error
+from app.services.telegram_source import clean_channel
 
 router = APIRouter(tags=["opportunities"])
 staff = Depends(require_roles("staff", "admin"))
@@ -124,8 +125,10 @@ def match(card, profile, topics):
     return 2 * len(overlap) + int(preferred), reasons
 
 
-async def active_records(db, now):
-    rows = await db.scalars(select(RawContent).where(RawContent.opportunity_review.is_not(None)))
+async def active_records(db, now, *source_filters):
+    rows = await db.scalars(
+        select(RawContent).where(RawContent.opportunity_review.is_not(None), *source_filters)
+    )
     records = {}
     for raw in rows:
         card = draft(raw)
@@ -138,13 +141,18 @@ async def active_records(db, now):
     return records
 
 
+async def student_preferences(db, user_id):
+    profile = await db.get(StudentProfile, user_id)
+    topics = set(await db.scalars(select(Tag.code).join(student_interests, student_interests.c.tag_id == Tag.id)
+                                  .where(student_interests.c.student_id == user_id)))
+    return profile, topics
+
+
 @router.get("/opportunities")
 async def catalog(view: Literal["personalized", "all"] = "personalized", type: OpportunityType | None = None,
                   limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
                   user=student, db: AsyncSession = Depends(get_db)):
-    profile = await db.get(StudentProfile, user.id)
-    topics = set(await db.scalars(select(Tag.code).join(student_interests, student_interests.c.tag_id == Tag.id)
-                                  .where(student_interests.c.student_id == user.id)))
+    profile, topics = await student_preferences(db, user.id)
     complete = profile is not None and opportunity_profile_complete(profile.course, topics)
     now = datetime.now(timezone.utc)
     ranked = []
@@ -178,3 +186,46 @@ async def detail(raw_id: int, _=student, db: AsyncSession = Depends(get_db)):
     if key := announcement_key(raw):
         _, raw, card = (await active_records(db, now))[key]
     return serialize(raw, card, [])
+
+
+@router.get("/student/shortlist")
+async def shortlist(
+    telegram: Annotated[list[str], Query(min_length=1, max_length=3)],
+    user=student,
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        channels = sorted({clean_channel(value) for value in telegram})
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    profile, topics = await student_preferences(db, user.id)
+    if profile is None or not opportunity_profile_complete(profile.course, topics):
+        return {"profile_complete": False, "items": []}
+
+    records = await active_records(
+        db,
+        datetime.now(timezone.utc),
+        RawContent.source_type == "telegram",
+        or_(*(RawContent.external_id.startswith(f"{channel}:", autoescape=True) for channel in channels)),
+    )
+    ranked = []
+    for _, raw, card in records.values():
+        if card.kind not in ("open_call", "announcement") or not raw.source_url:
+            continue
+        if not (card.action_url or card.contact or card.instructions_in_source):
+            continue
+        if not topics.intersection(card.topics):
+            continue
+        matched = match(card, profile, topics)
+        if matched is None:
+            continue
+        score, reasons = matched
+        deadline = card.deadline.timestamp() if card.deadline else float("inf")
+        published = raw.source_published_at or raw.created_at
+        if published.tzinfo is None:
+            published = published.replace(tzinfo=timezone.utc)
+        ranked.append(((-score, deadline, -published.timestamp(), raw.id), serialize(raw, card, reasons)))
+
+    ranked.sort(key=lambda result: result[0])
+    return {"profile_complete": True, "items": [item for _, item in ranked[:3]]}
