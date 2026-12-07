@@ -208,6 +208,12 @@ a, button { -webkit-tap-highlight-color: transparent; }
 .rose { --cover: #4c1526; --card-accent: #ff7390; border-color: #8b3249; }
 .lilac { --cover: #302136; --card-accent: #cdb0dd; }
 .slate { --cover: #202a3b; --card-accent: #abc2dd; }
+.catalog-list { display: grid; gap: .65rem; margin-top: 1.15rem; }
+.catalog-card { --card-accent: var(--muted); border-radius: 11px; }
+.catalog-card .opportunity-content { gap: .48rem; padding: 1rem 1.2rem; }
+.catalog-card .card-end { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), max-content)); align-items: center; gap: .55rem 1rem; }
+.catalog-card .card-cta { min-height: 36px; width: auto; }
+.catalog-card .why { border: 0; padding-top: 0; }
 .cover {
   display: flex;
   align-items: center;

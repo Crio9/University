@@ -344,7 +344,7 @@ function Catalog({ onBack }: { onBack: () => void }) {
     </div>
     {error && <p role="alert" className="alert">{error}</p>}
     {!items.length && !busy && !error && <p className="muted">Пока нет актуальных предложений.</p>}
-    <div className="picks-grid">{items.map((item, index) => <OpportunityCard key={item.id} item={item} index={index} />)}</div>
+    <div className="catalog-list">{items.map((item, index) => <OpportunityCard key={item.id} item={item} index={index} />)}</div>
     <div className="page-actions">
       {busy && <p role="status">Загружаем каталог…</p>}
       {!busy && (more || error) && <button className="button" onClick={() => void load(items.length)}>

@@ -104,12 +104,10 @@ export function OpportunityCard({ item, index, daily = false }: { item: Opportun
     sendReaction(item.id, "clicked").catch(() => {});
   }
 
-  return <article className={`opportunity ${accents[index % accents.length]}`} data-opportunity={item.id}>
-    <div className="cover">
-      <span className="cover-word">{tag}<span aria-hidden="true">.</span></span>
-    </div>
+  return <article className={daily ? `opportunity ${accents[index % accents.length]}` : "opportunity catalog-card"} data-opportunity={item.id}>
+    {daily && <div className="cover"><span className="cover-word">{tag}</span></div>}
     <div className="opportunity-content">
-      {(tag !== type || course) && <div className="card-tags">{tag !== type && <span>{type}</span>}{course && <span>{course}</span>}</div>}
+      {(!daily || tag !== type || course) && <div className="card-tags">{(!daily || tag !== type) && <span>{type}</span>}{course && <span>{course}</span>}</div>}
       <h2>{item.title}</h2>
       {(place || item.deadline || daily) && <div className="practical">
         {place && <span>{place}</span>}
