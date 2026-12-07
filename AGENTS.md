@@ -4,7 +4,7 @@ MyUni — каталог IT-возможностей для студентов �
 
 ## Где менять код
 
-- Интерфейс — обычные HTML, CSS и JavaScript в `app/web/`. Статику и API обслуживает одно приложение FastAPI. Маршруты подключаются в `app/api/router.py`.
+- Интерфейс — React, TypeScript и CSS в `frontend/`, сборка Vite. В Docker сборка выполняется отдельно, FastAPI отдаёт статику и API с одного адреса. Маршруты подключаются в `app/api/router.py`.
 - Контракты запросов и ответов — `app/schemas/` (Pydantic 2). Хранение — `app/models/`, PostgreSQL и SQLAlchemy AsyncSession. Изменения схемы оформляй миграцией в `alembic/versions/`.
 - Импорт сохраняет исходник в RawContent. Классификация предлагает поля карточки, правила публикации находятся в `app/services/publication.py`. Студенческий каталог в `app/api/opportunities.py` читает opportunity_review. Исходная ссылка и стабильный ID связывают карточку с объявлением.
 - Локальный запуск — `scripts/start-demo.sh` и Docker Compose. Данные первого запуска готовит `scripts/prepare_demo.py`. Python и зависимости сверяй с Dockerfile и requirements.txt. Для публичного стенда используй docs/deploy-free.md.
