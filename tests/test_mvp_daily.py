@@ -3,7 +3,8 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select
 
-from app.models import ShortlistFeedback, Tag
+from app.models import RawContent, ShortlistFeedback, Tag
+from app.services.processing import pending_raw_ids
 from app.services.student_sources import SourceUnavailable
 from tests.test_ingest import env  # noqa: F401 - pytest fixture
 
@@ -77,3 +78,14 @@ async def test_daily_distinguishes_partial_error_and_empty_results(env, monkeypa
     assert [row["status"] for row in partial["report"]] == ["error", "ok"]
     assert (await client.post(DAILY, headers=headers, json={"sources": [bad]})).status_code == 202
     assert (await client.get(DAILY, headers=headers)).json()["status"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_staff_pending_queue_does_not_pick_student_collection(env):
+    async with env["Session"].begin() as db:
+        student_row = RawContent(source_type="telegram", external_id="student:1", raw_text="student source",
+                                 ingest_metadata={"student_collection": True})
+        staff_row = RawContent(source_type="telegram", external_id="staff:1", raw_text="staff source")
+        db.add_all([student_row, staff_row])
+        await db.flush()
+        assert await pending_raw_ids(db, 20) == [staff_row.id]

@@ -116,6 +116,14 @@ async def read_telegram(username):
 
 def vk_records(payload):
     if not isinstance(payload, dict) or not isinstance(payload.get("response"), dict):
+        error = payload.get("error") if isinstance(payload, dict) else None
+        code = error.get("error_code") if isinstance(error, dict) else None
+        if code == 5:
+            raise SourceUnavailable("VK отклонил токен (код 5). Проверьте VK_ACCESS_TOKEN.")
+        if code in (7, 15, 27):
+            raise SourceUnavailable(f"VK запретил чтение стены (код {code}). Проверьте тип токена и доступ к сообществу.")
+        if code in (6, 29):
+            raise SourceUnavailable(f"VK ограничил частоту запросов (код {code}). Повторите сбор позже.")
         raise SourceUnavailable("VK не предоставил доступ к стене сообщества")
     items = payload["response"].get("items")
     if not isinstance(items, list):

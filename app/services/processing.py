@@ -16,7 +16,13 @@ logger = logging.getLogger(__name__)
 
 
 def awaiting_classification():
-    return RawContent.status == RawContentStatus.PENDING.value, RawContent.opportunity_review.is_(None)
+    return (
+        RawContent.status == RawContentStatus.PENDING.value,
+        RawContent.opportunity_review.is_(None),
+        # Student shortlist inputs follow their own extraction rules. The
+        # shared pending worker must not route them to the model implicitly.
+        RawContent.ingest_metadata["student_collection"].as_boolean().is_not(True),
+    )
 
 
 async def pending_raw_ids(db: AsyncSession, limit: int) -> list[int]:
