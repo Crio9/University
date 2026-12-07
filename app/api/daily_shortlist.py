@@ -3,11 +3,10 @@
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
-from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
@@ -17,13 +16,14 @@ from app.api.opportunities import student_preferences
 from app.core.config import settings
 from app.db.database import get_db
 from app.dependencies.auth import require_roles
-from app.models import DailyShortlist, RawContent, ShortlistFeedback, User
-from app.services.ingestion import store_raw_content
+from app.models import DailyShortlist, ShortlistFeedback, User
 from app.services.processing import get_processing_session_factory
 from app.services.profiles import opportunity_profile_complete
 from app.services.publication import MOSCOW
 from app.services.shortlist_demo import EXAMPLES, demo_records
-from app.services.student_opportunities import extracted_card, pick_students_cards, utc
+from app.services.student_classifier import classify_student_batch
+from app.services.student_feed_cache import FeedBatch, get_batch, save_batch
+from app.services.student_opportunities import pick_students_cards, source_candidate, utc
 from app.services.student_sources import SourceUnavailable, StudentSource, read_student_source
 
 router = APIRouter(prefix="/student", tags=["student daily shortlist"])
@@ -36,17 +36,28 @@ class CollectionRequest(BaseModel):
     sources: list[StudentSource] = Field(default_factory=list, max_length=3)
     demo: bool = False
     retry: bool = False
+    use_ai: bool = False
+    telegram_exports: dict[str, Annotated[str, Field(max_length=1_000_000)]] = Field(default_factory=dict, max_length=3)
 
     @model_validator(mode="after")
     def validate_sources(self):
         if self.demo == bool(self.sources):
             raise ValueError("Выберите от одного до трёх источников или учебный пример")
         self.sources = list({(source.platform, source.username): source for source in self.sources}.values())
+        telegram_names = {source.username for source in self.sources if source.platform == "telegram"}
+        self.telegram_exports = {
+            StudentSource(platform="telegram", username=name).username: contents
+            for name, contents in self.telegram_exports.items()
+        }
+        if not self.telegram_exports.keys() <= telegram_names:
+            raise ValueError("У файла экспорта должен быть выбранный Telegram-источник")
+        if self.use_ai and not self.demo:
+            raise ValueError("В пилоте NVIDIA принимает только учебные объявления")
         return self
 
 
 class FeedbackRequest(BaseModel):
-    raw_id: int = Field(gt=0)
+    raw_id: int = Field(gt=0, le=2**53 - 1)
     kind: Literal["opened", "clicked", "dismissed", "applied"]
     reason: str | None = Field(default=None, max_length=300)
 
@@ -64,48 +75,61 @@ async def lock_student(db, user_id):
     await db.scalar(select(User.id).where(User.id == user_id).with_for_update())
 
 
-async def fetch_report(source):
+async def fetch_report(source, export_text):
     try:
         async with asyncio.timeout(35):
-            records = await read_student_source(source)
+            records = await read_student_source(source, export_text)
         return {"source": source.model_dump(), "status": "ok", "received": len(records)}, records
     except (TimeoutError, SourceUnavailable) as exc:
         reason = "Источник не ответил вовремя" if isinstance(exc, TimeoutError) else str(exc)
-    except Exception:
-        logger.exception("Could not read student source %s", source.platform)
+    except Exception as exc:
+        logger.warning("Could not read student source %s: %s", source.platform, type(exc).__name__)
         reason = "Источник недоступен"
     return {"source": source.model_dump(), "status": "error", "reason": reason}, []
 
 
 async def collect_daily(user_id, day, token, body, origin, sessions):
+    now = datetime.now(timezone.utc)
+    classifier = "rules"
     if body.demo:
-        records = demo_records(origin, datetime.now(timezone.utc))
-        results = [({"source": None, "status": "ok", "received": len(records)}, records)]
+        records = demo_records(origin, now)
+        reports = [{"source": None, "status": "ok", "received": len(records)}]
     else:
-        results = await asyncio.gather(*(fetch_report(source) for source in body.sources))
+        results = await asyncio.gather(*(fetch_report(source, body.telegram_exports.get(source.username))
+                                         for source in body.sources))
+        reports = [report for report, _ in results]
+        records = [record for _, batch in results for record in batch]
+
+    if body.use_ai:
+        try:
+            async with asyncio.timeout(25):
+                proposals = await classify_student_batch(records)
+            candidates = [source_candidate(record, now, proposal)
+                          for record, proposal in zip(records, proposals, strict=True) if proposal is not None]
+            classifier = "nvidia"
+        except Exception as exc:
+            logger.warning("Student demo classifier failed: %s", type(exc).__name__)
+            candidates = [source_candidate(record, now) for record in records]
+            classifier = "fallback"
+    else:
+        candidates = [source_candidate(record, now) for record in records]
+
     async with sessions.begin() as db:
         await lock_student(db, user_id)
         run = await db.get(DailyShortlist, (user_id, day))
         if run is None or run.run_token != token:
             return
 
-        raw_ids = set()
-        for _, records in results:
-            for record in sorted(records, key=lambda item: (item.source_type, item.external_id)):
-                metadata = dict(record.ingest_metadata or {}, student_collection=True)
-                record = record.model_copy(update={"ingest_metadata": metadata})
-                raw, inserted = await store_raw_content(db, record)
-                if not inserted and (raw.ingest_metadata or {}).get("student_collection") and not raw.opportunity_review:
-                    raw.raw_text = record.raw_text
-                    raw.source_url = record.source_url
-                    raw.source_published_at = record.source_published_at
-                    raw.ingest_metadata = metadata
-                if body.demo:
-                    raw.status = "processed"
-                raw_ids.add(raw.id)
+        save_batch(token, FeedBatch(day, [card for card in candidates if card], body.use_ai, classifier))
+        run.report = reports
 
-        run.raw_ids = sorted(raw_ids)
-        run.report = [report for report, _ in results]
+
+async def ranked_items(db, user_id, day, batch, profile, topics, now):
+    excluded = set(await db.scalars(select(ShortlistFeedback.raw_id).where(
+        ShortlistFeedback.user_id == user_id, ShortlistFeedback.day < day,
+        ShortlistFeedback.kind.in_(("dismissed", "applied")),
+    )))
+    return pick_students_cards(batch.candidates, profile, topics, excluded, now)
 
 
 @router.post("/daily", status_code=202)
@@ -116,15 +140,18 @@ async def start_daily(
 ):
     if body.demo and not settings.STUDENT_DEMO:
         raise HTTPException(403, "Учебный пример доступен на локальном демостенде")
+    if body.use_ai and not settings.NVIDIA_API_KEY:
+        raise HTTPException(503, "NVIDIA не настроен на этом стенде")
     now = datetime.now(timezone.utc)
     day = moscow_day(now)
     sources = [source.model_dump() for source in body.sources]
     await lock_student(db, user.id)
     run = await db.get(DailyShortlist, (user.id, day))
-    if run and run.sources == sources and run.demo == body.demo:
+    if run and run.sources == sources and run.demo == body.demo and not body.telegram_exports:
         if collection_waiting(run, now):
             return {"status": "collecting"}
-        if run.report is not None and not body.retry:
+        batch = get_batch(run.run_token, day)
+        if run.report is not None and batch and batch.ai_requested == body.use_ai and not body.retry:
             return {"status": "collected"}
 
     token = uuid4().hex
@@ -157,6 +184,7 @@ async def daily(user=student, db: AsyncSession = Depends(get_db)):
     complete = profile is not None and opportunity_profile_complete(profile.course, topics)
     result = {
         "day": day, "status": "new", "demo_available": settings.STUDENT_DEMO,
+        "ai_available": settings.STUDENT_DEMO and bool(settings.NVIDIA_API_KEY), "classifier": None,
         "demo": saved.demo if saved else False, "sources": saved.sources if saved else [],
         "profile_complete": complete, "report": [], "items": [],
     }
@@ -170,37 +198,30 @@ async def daily(user=student, db: AsyncSession = Depends(get_db)):
     if not complete:
         return result | {"status": "profile_needed"}
 
-    key = repr((profile.course, sorted(topics), sorted(profile.preferred_types or [])))
-    if run.items is None or run.profile_key != key:
-        excluded = set(await db.scalars(select(ShortlistFeedback.raw_id).where(
-            ShortlistFeedback.user_id == user.id, ShortlistFeedback.day < day,
-            ShortlistFeedback.kind.in_(("dismissed", "applied")),
-        )))
-        records = list(await db.scalars(select(RawContent).where(RawContent.id.in_(run.raw_ids))))
-        run.items = jsonable_encoder(pick_students_cards(records, profile, topics, excluded, now))
-        run.profile_key = key
-
-    item_ids = [item["id"] for item in run.items]
-    records = {raw.id: raw for raw in await db.scalars(select(RawContent).where(RawContent.id.in_(item_ids)))}
+    batch = get_batch(run.run_token, day)
+    if batch is None:
+        return result | {"status": "interrupted"}
+    items = await ranked_items(db, user.id, day, batch, profile, topics, now)
+    item_ids = [item["id"] for item in items]
     feedback = list(await db.scalars(select(ShortlistFeedback).where(
         ShortlistFeedback.user_id == user.id, ShortlistFeedback.raw_id.in_(item_ids),
         ShortlistFeedback.kind.in_(("dismissed", "applied")),
     )))
     reactions = {event.raw_id: event.kind for event in feedback}
-    result["items"] = [
-        item | {"feedback": reactions.get(item["id"])}
-        for item in run.items if item["id"] in records and extracted_card(records[item["id"]], now) is not None
-    ]
-    await db.commit()
-    return result | {"status": "ready"}
+    result["items"] = [item | {"feedback": reactions.get(item["id"])} for item in items]
+    return result | {"status": "ready", "classifier": batch.classifier}
 
 
 @router.post("/daily/feedback")
 async def react(body: FeedbackRequest, user=student, db: AsyncSession = Depends(get_db)):
-    day = moscow_day(datetime.now(timezone.utc))
+    now = datetime.now(timezone.utc)
+    day = moscow_day(now)
     await lock_student(db, user.id)
     run = await db.get(DailyShortlist, (user.id, day))
-    if not run or not any(item["id"] == body.raw_id for item in run.items or []):
+    batch = get_batch(run.run_token, day) if run and run.report is not None else None
+    profile, topics = await student_preferences(db, user.id)
+    items = await ranked_items(db, user.id, day, batch, profile, topics, now) if batch and profile else []
+    if not any(item["id"] == body.raw_id for item in items):
         raise HTTPException(404, "Карточка отсутствует в сегодняшней подборке")
     event = await db.get(ShortlistFeedback, (user.id, body.raw_id, body.kind))
     if body.kind in ("dismissed", "applied"):

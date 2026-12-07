@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -88,7 +89,11 @@ def parse_telegram_html(html: str, *, channel: str, limit: int = 20) -> list[Tel
     return sorted(messages.values(), key=lambda item: item.message_id)[-limit:]
 
 
-async def fetch_channel_messages(channel: str, limit: int = 20) -> list[TelegramMessage]:
+async def fetch_channel_messages(
+    channel: str, limit: int = 20, *,
+    stop_after_page: Callable[[list[TelegramMessage]], bool] | None = None,
+    page_limit: int = MAX_PAGES,
+) -> list[TelegramMessage]:
     """Request several historical preview pages with bounded network traffic.
 
     Stops if older pages do not advance, are blocked, or have no text posts.
@@ -103,7 +108,7 @@ async def fetch_channel_messages(channel: str, limit: int = 20) -> list[Telegram
         async with httpx.AsyncClient(
             follow_redirects=False, timeout=httpx.Timeout(15.0, connect=5.0)
         ) as client:
-            for page_number in range(MAX_PAGES):
+            for page_number in range(page_limit):
                 if page_number:
                     await asyncio.sleep(0.5)  # avoid hammering Telegram previews
                 kwargs = {"headers": {"User-Agent": "Mozilla/5.0 (compatible; UniversityIngestion/1.0)"}}
@@ -126,7 +131,9 @@ async def fetch_channel_messages(channel: str, limit: int = 20) -> list[Telegram
                 new = [item for item in page if item.message_id not in messages]
                 for item in new:
                     messages[item.message_id] = item
-                if len(messages) >= limit or not new:
+                if not new or len(messages) >= limit:
+                    break
+                if stop_after_page and stop_after_page(new):
                     break
                 if oldest_id is not None and min_seen >= oldest_id:
                     break  # server ignored ?before= or returned same page

@@ -20,9 +20,6 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=60, gt=0)
 
     VK_ACCESS_TOKEN: str = ""
-    TELEGRAM_API_ID: int = 0
-    TELEGRAM_API_HASH: str = ""
-    TELEGRAM_SESSION: str = ""
 
     NVIDIA_API_KEY: str = ""
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"

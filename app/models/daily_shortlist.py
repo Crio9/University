@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, String, Text
+from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -22,10 +22,10 @@ class DailyShortlist(Base):
 
 
 class ShortlistFeedback(Base):
-    __tablename__ = "shortlist_feedback"
+    __tablename__ = "student_feed_feedback"
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    raw_id: Mapped[int] = mapped_column(ForeignKey("raw_contents.id", ondelete="CASCADE"), primary_key=True)
+    raw_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     kind: Mapped[str] = mapped_column(String(16), primary_key=True)
     day: Mapped[date]
     reason: Mapped[str | None] = mapped_column(Text)

@@ -1,14 +1,21 @@
 """Extract and rank actionable student opportunities from a bounded source batch."""
 
 import re
+from dataclasses import dataclass
+from hashlib import sha256
 from datetime import datetime, time, timedelta, timezone
 
 from pydantic import HttpUrl, TypeAdapter, ValidationError
 
-from app.schemas.opportunity import ReviewedOpportunity
+from app.models import RawContent
+from app.schemas.opportunity import OpportunityFields, ReviewedOpportunity
 from app.services.announcement_identity import announcement_key
 from app.services.publication import DEADLINE, MONTHS, MOSCOW, OPEN_REGISTRATION, source_datetime
-from app.services.student_sources import text_links
+URL_IN_TEXT = re.compile(r"https?://[^\s<>\"]+")
+
+
+def text_links(text):
+    return [match.rstrip(".,;:!?)]}") for match in URL_IN_TEXT.findall(text)]
 
 CLOSED = re.compile(
     r"подведены итоги|итоги\s+(?:хакатона|конкурса)|состоялся\s+(?:хакатон|митап)|"
@@ -204,22 +211,57 @@ def match(card, profile, topics):
     return 2 * len(overlap) + int(preferred), reasons
 
 
-def pick_students_cards(records, profile, topics, excluded, now):
+def student_post_id(source_type: str, external_id: str | None, url: str | None) -> int:
+    # Fit the stable identifier in a JavaScript safe integer.
+    digest = sha256(f"{source_type}\0{external_id or url or ''}".encode()).digest()
+    return (int.from_bytes(digest[:7], "big") >> 3) or 1
+
+
+@dataclass(frozen=True)
+class StudentOpportunity:
+    id: int
+    card: ReviewedOpportunity
+    source_url: str
+    published_at: datetime | None
+    expires_at: datetime
+    event_key: str | None
+
+
+def source_candidate(record, now, proposal: OpportunityFields | None = None):
+    raw = RawContent(**record.model_dump())
+    if proposal is not None:
+        raw.opportunity_review = proposal.model_dump(mode="json")
+    card = extracted_card(raw, now)
+    if card is None:
+        return None
+    published = utc(raw.source_published_at)
+    source_end = utc(source_datetime((raw.ingest_metadata or {}).get("ends_at")))
+    cutoffs = [value for value in (card.deadline, card.event_cutoff(), source_end) if value]
+    expires_at = min(cutoffs) if cutoffs else published + timedelta(days=14)
+    return StudentOpportunity(
+        student_post_id(raw.source_type, raw.external_id, raw.source_url), card,
+        raw.source_url, published, expires_at, announcement_key(raw),
+    )
+
+
+def pick_students_cards(candidates, profile, topics, excluded, now):
     ranked = []
-    for raw in records:
-        if raw.id in excluded:
-            continue
-        card = extracted_card(raw, now)
-        if card is None or not topics.intersection(card.topics):
+    for candidate in candidates:
+        card = candidate.card
+        if candidate.id in excluded or candidate.expires_at < now or not topics.intersection(card.topics):
             continue
         matched = match(card, profile, topics)
         if matched is None:
             continue
         score, reasons = matched
         deadline = card.deadline.timestamp() if card.deadline else float("inf")
-        published = utc(raw.source_published_at or raw.created_at)
-        rank = (-score, deadline, -published.timestamp(), raw.id)
-        ranked.append((rank, announcement_key(raw) or raw.id, serialize(raw, card, reasons)))
+        published = candidate.published_at.timestamp() if candidate.published_at else 0
+        rank = (-score, deadline, -published, candidate.id)
+        item = card.model_dump(mode="json") | {
+            "id": candidate.id, "source_url": candidate.source_url,
+            "source_published_at": candidate.published_at, "match_reasons": reasons,
+        }
+        ranked.append((rank, candidate.event_key or candidate.id, item))
 
     seen, picks = set(), []
     for _, key, item in sorted(ranked, key=lambda row: row[0]):

@@ -98,41 +98,10 @@ class NVIDIAAIProvider:
     async def classify(
         self, title: str, content: str, *, context: dict | None = None
     ) -> AIClassificationResult:
-        if not settings.NVIDIA_API_KEY:
-            raise RuntimeError("NVIDIA_API_KEY is not configured")
-        payload = {
-            "model": settings.NVIDIA_MODEL,
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {
-                    "role": "user",
-                    "content": json.dumps(
-                        {
-                            "title": title,
-                            "text": content,
-                            "source_context": context or {},
-                            "reference_time": datetime.now(timezone.utc).isoformat(),
-                        },
-                        ensure_ascii=False,
-                        default=str,
-                    ),
-                },
-            ],
-            "response_format": {"type": "json_object"},
-            "temperature": 0.1,
-            "max_tokens": 1600,
-        }
-        if settings.NVIDIA_MODEL.startswith("nvidia/nemotron-3.5-"):
-            # Keep the output budget for the classification JSON, without reasoning.
-            payload["chat_template_kwargs"] = {"enable_thinking": False}
-        if self.client is not None:
-            data = await self._request(self.client, payload)
-        else:
-            async with httpx.AsyncClient(
-                timeout=settings.NVIDIA_TIMEOUT_SECONDS
-            ) as client:
-                data = await self._request(client, payload)
-        result = json.loads(data["choices"][0]["message"]["content"])
+        result = await self.complete_json(SYSTEM_PROMPT, {
+            "title": title, "text": content, "source_context": context or {},
+            "reference_time": datetime.now(timezone.utc).isoformat(),
+        })
         if isinstance(result, dict) and isinstance(result.get("opportunity"), dict):
             opportunity = result["opportunity"]
             # A null optional description from the provider is equivalent to an omitted field.
@@ -143,6 +112,28 @@ class NVIDIAAIProvider:
             if opportunity.get("conditions") is None:
                 opportunity["conditions"] = ""
         return AIClassificationResult.model_validate(result)
+
+    async def complete_json(self, system_prompt: str, user_data: dict):
+        if not settings.NVIDIA_API_KEY:
+            raise RuntimeError("NVIDIA_API_KEY is not configured")
+        payload = {
+            "model": settings.NVIDIA_MODEL,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": json.dumps(user_data, ensure_ascii=False, default=str)},
+            ],
+            "response_format": {"type": "json_object"},
+            "temperature": 0.1,
+            "max_tokens": 1600,
+        }
+        if settings.NVIDIA_MODEL.startswith("nvidia/nemotron-3.5-"):
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
+        if self.client is not None:
+            data = await self._request(self.client, payload)
+        else:
+            async with httpx.AsyncClient(timeout=settings.NVIDIA_TIMEOUT_SECONDS) as client:
+                data = await self._request(client, payload)
+        return json.loads(data["choices"][0]["message"]["content"])
 
     async def _request(self, client, payload):
         for attempt in range(settings.NVIDIA_MAX_RETRIES + 1):

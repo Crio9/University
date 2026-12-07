@@ -1,115 +1,91 @@
-from datetime import datetime, timedelta, timezone
+import json
+from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from app.models import Tag
-from app.models.raw_content import RawContent
+from app.models import DailyShortlist, RawContent, Tag
+from app.services.student_sources import read_telegram
 from app.services.telegram_source import TelegramFetchError, TelegramMessage
 from tests.test_ingest import env  # noqa: F401 - pytest fixture
 
 
-SYNC_PATH = "/api/v1/student/sources/telegram/sync"
+DAILY = "/api/v1/student/daily"
 
 
 @pytest.mark.asyncio
-async def test_student_collects_public_telegram_posts(env, monkeypatch):
-    async def fetch(username, limit):
-        assert username == "it_61job"
-        assert limit == 20
-        return [TelegramMessage(username, 42, "Стажировка", links=("https://example.org/apply",))]
-
-    monkeypatch.setattr("app.api.telegram_ingest.fetch_channel_messages", fetch)
-    client = env["client"]
-    payload = {"username": "@IT_61JOB"}
-    assert (await client.post(SYNC_PATH, json=payload)).status_code == 401
-    first = await client.post(SYNC_PATH, json=payload, headers=env["student"])
-    repeated = await client.post(SYNC_PATH, json=payload, headers=env["student"])
-    assert first.json()["inserted"] == 1
-    assert repeated.json()["duplicates"] == 1
-
-    async with env["Session"]() as session:
-        raw = (await session.scalars(select(RawContent))).one()
-        assert raw.source_url == "https://t.me/it_61job/42"
-        assert raw.ingest_metadata["links"] == ["https://example.org/apply"]
-
-
-@pytest.mark.asyncio
-async def test_student_collection_distinguishes_empty_from_unavailable(env, monkeypatch):
-    async def fetch(username, limit):
-        if username == "unavailable":
-            raise TelegramFetchError("No preview")
-        assert username == "empty_preview"
-        return []
-
-    monkeypatch.setattr("app.api.telegram_ingest.fetch_channel_messages", fetch)
-    client = env["client"]
-    headers = env["student"]
-    empty = await client.post(SYNC_PATH, json={"username": "empty_preview"}, headers=headers)
-    assert empty.status_code == 200
-    assert empty.json()["received"] == 0
-    failed = await client.post(SYNC_PATH, json={"username": "unavailable"}, headers=headers)
-    assert failed.status_code == 502
-    invalid = await client.post(SYNC_PATH, json={"username": "https://example.org/"}, headers=headers)
-    assert invalid.status_code == 422
-
-
-@pytest.mark.asyncio
-async def test_shortlist_filters_selected_sources_course_and_topic(env):
+async def test_public_telegram_stops_at_two_quiet_pages(monkeypatch):
+    fetched = []
     now = datetime.now(timezone.utc)
-    client, headers = env["client"], env["student"]
-    shortlist = "/api/v1/student/shortlist?telegram=@IT_61JOB"
-    assert (await client.get(shortlist, headers=headers)).json() == {
-        "profile_complete": False, "items": [],
-    }
 
-    async with env["Session"].begin() as db:
-        topic_id = await db.scalar(select(Tag.id).where(Tag.code == "AI_DATA"))
-        for index, (channel, title, change) in enumerate([
-            ("it_61job", "Встреча", {}),
-            ("it_61job", "Практика", {"courses": [1], "action_url": "https://example.org/contact"}),
-            ("it_61job", "Обсуждение", {"kind": "report"}),
-            ("it_61job", "Закрытый набор", {"deadline": (now - timedelta(days=1)).isoformat()}),
-            ("it_61job", "Другая тема", {"topics": ["DEVOPS"]}),
-            ("other_channel", "Другая площадка", {}),
-            ("itx61job", "Похожее имя", {}),
-        ], start=1):
-            db.add(RawContent(
-                source_type="telegram", external_id=f"{channel}:{index}", raw_text=title,
-                source_url=f"https://t.me/{channel}/{index}",
-                opportunity_review={
-                    "title": title, "type": "event", "kind": "open_call", "topics": ["AI_DATA"],
-                    "status": "published", "action_url": "https://example.org/meeting",
-                    "deadline": (now + timedelta(days=index)).isoformat(), **change,
-                },
-            ))
+    async def fetch(username, limit, *, stop_after_page, page_limit):
+        assert username == "example_channel"
+        assert limit == 120 and page_limit == 6
+        batches = [
+            TelegramMessage(username, 5, "Разговор о погоде", now),
+            TelegramMessage(username, 4, "Вакансия Junior Backend", now),
+            TelegramMessage(username, 3, "Обсуждение", now),
+            TelegramMessage(username, 2, "Ещё обсуждение", now),
+            TelegramMessage(username, 1, "Вакансия Junior Backend", now),
+        ]
+        for message in batches:
+            fetched.append(message)
+            if stop_after_page([message]):
+                break
+        return fetched
 
-    profile = "/api/v1/profile/student"
-    third = await client.put(profile, headers=headers, json={"course": 3, "interest_ids": [topic_id]})
-    assert third.status_code == 200
-    items = (await client.get(shortlist, headers=headers)).json()["items"]
-    assert [(item["title"], item["action_url"]) for item in items] == [
-        ("Встреча", "https://example.org/meeting"),
+    monkeypatch.setattr("app.services.student_sources.fetch_channel_messages", fetch)
+    records = await read_telegram("example_channel")
+    assert [record.external_id for record in records] == [
+        "example_channel:5", "example_channel:4", "example_channel:3", "example_channel:2",
     ]
 
-    first = await client.put(profile, headers=headers, json={"course": 1})
-    assert first.status_code == 200
-    items = (await client.get(shortlist, headers=headers)).json()["items"]
-    assert [item["title"] for item in items] == ["Встреча", "Практика"]
-    assert items[1]["action_url"] == "https://example.org/contact"
 
-    async with env["Session"].begin() as db:
-        for index in range(10, 14):
-            db.add(RawContent(
-                source_type="telegram", external_id=f"it_61job:{index}", raw_text=f"Набор {index}",
-                source_url=f"https://t.me/it_61job/{index}",
-                opportunity_review={
-                    "title": f"Набор {index}", "type": "internship", "kind": "open_call",
-                    "topics": ["AI_DATA"], "status": "published", "instructions_in_source": True,
-                    "deadline": (now + timedelta(days=index)).isoformat(),
-                },
-            ))
-    preferred = await client.put(profile, headers=headers, json={"preferred_types": ["internship"]})
-    assert preferred.status_code == 200
-    items = (await client.get(shortlist, headers=headers)).json()["items"]
-    assert [item["title"] for item in items] == ["Набор 10", "Набор 11", "Набор 12"]
+@pytest.mark.asyncio
+async def test_desktop_export_produces_cards_without_saving_posts(env, monkeypatch):
+    now = datetime.now(timezone.utc)
+    client, headers = env["client"], env["student"]
+    async with env["Session"]() as db:
+        topic = await db.scalar(select(Tag.id).where(Tag.code == "AI_DATA"))
+
+    async def no_preview(*args, **kwargs):
+        raise TelegramFetchError("No preview")
+
+    monkeypatch.setattr("app.services.student_sources.fetch_channel_messages", no_preview)
+    sources = {"sources": [{"platform": "telegram", "username": "https://t.me/it_61job"}]}
+    assert (await client.post(DAILY, json=sources)).status_code == 401
+    assert (await client.post(DAILY, json=sources, headers=headers)).status_code == 202
+    blocked = (await client.get(DAILY, headers=headers)).json()
+    assert blocked["status"] == "error" and "Telegram Desktop" in blocked["report"][0]["reason"]
+
+    def message(id, text, **fields):
+        return {"id": id, "type": "message", "date_unixtime": str(int(now.timestamp())), "text": text, **fields}
+
+    export = json.dumps({"messages": [
+        message(1, "Обсуждение по аналитике", from_id="user123"),
+        message(2, "Итоги хакатона по AI", from_id="user123"),
+        message(3, "Набираем на стажировку по аналитике только студентов первого курса."),
+        message(4, ["Приглашаем на семинар по AI. Регистрация открыта.\n",
+                    {"type": "text_link", "text": "Подать заявку", "href": "https://example.org/form"}]),
+    ]})
+    payload = sources | {"telegram_exports": {"@it_61job": export}}
+    assert (await client.post(DAILY, json=payload, headers=headers)).status_code == 202
+    assert (await client.get(DAILY, headers=headers)).json()["status"] == "profile_needed"
+
+    profile = "/api/v1/profile/student"
+    assert (await client.put(profile, headers=headers, json={"course": 3, "interest_ids": [topic]})).is_success
+    third = (await client.get(DAILY, headers=headers)).json()
+    assert third["status"] == "ready" and third["classifier"] == "rules"
+    assert [[item["source_url"], item["action_url"]] for item in third["items"]] == [
+        ["https://t.me/it_61job/4", "https://example.org/form"],
+    ]
+    assert (await client.put(profile, headers=headers, json={"course": 1})).is_success
+    first = (await client.get(DAILY, headers=headers)).json()
+    assert len(first["items"]) == 2
+
+    async with env["Session"]() as db:
+        assert await db.scalar(select(func.count()).select_from(RawContent)) == 0
+        run = (await db.scalars(select(DailyShortlist))).one()
+        assert run.raw_ids == [] and run.items is None
+        assert run.sources == [{"platform": "telegram", "username": "it_61job"}]
+        assert "user123" not in repr(run.report)

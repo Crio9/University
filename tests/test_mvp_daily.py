@@ -60,7 +60,7 @@ async def test_daily_demo_reactions_and_next_day(env, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_daily_distinguishes_partial_error_and_empty_results(env, monkeypatch):
-    async def fetch(source):
+    async def fetch(source, export_text=None):
         if source.username == "it_61job":
             raise SourceUnavailable("Превью недоступно")
         return []

@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import ValidationError
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
@@ -18,7 +18,6 @@ from app.services.processing import awaiting_classification
 from app.services.profiles import opportunity_profile_complete
 from app.services.publication import active, automatic_publication_reasons, publication_error
 from app.services.student_opportunities import match, serialize
-from app.services.telegram_source import clean_channel
 
 router = APIRouter(tags=["opportunities"])
 staff = Depends(require_roles("staff", "admin"))
@@ -108,9 +107,9 @@ async def review(raw_id: int, changes: dict, _=staff, db: AsyncSession = Depends
     return serialize(raw, card, [])
 
 
-async def active_records(db, now, *source_filters):
+async def active_records(db, now):
     rows = await db.scalars(
-        select(RawContent).where(RawContent.opportunity_review.is_not(None), *source_filters)
+        select(RawContent).where(RawContent.opportunity_review.is_not(None))
     )
     records = {}
     for raw in rows:
@@ -169,46 +168,3 @@ async def detail(raw_id: int, _=student, db: AsyncSession = Depends(get_db)):
     if key := announcement_key(raw):
         _, raw, card = (await active_records(db, now))[key]
     return serialize(raw, card, [])
-
-
-@router.get("/student/shortlist")
-async def shortlist(
-    telegram: Annotated[list[str], Query(min_length=1, max_length=3)],
-    user=student,
-    db: AsyncSession = Depends(get_db),
-):
-    try:
-        channels = sorted({clean_channel(value) for value in telegram})
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-
-    profile, topics = await student_preferences(db, user.id)
-    if profile is None or not opportunity_profile_complete(profile.course, topics):
-        return {"profile_complete": False, "items": []}
-
-    records = await active_records(
-        db,
-        datetime.now(timezone.utc),
-        RawContent.source_type == "telegram",
-        or_(*(RawContent.external_id.startswith(f"{channel}:", autoescape=True) for channel in channels)),
-    )
-    ranked = []
-    for _, raw, card in records.values():
-        if card.kind not in ("open_call", "announcement") or not raw.source_url:
-            continue
-        if not (card.action_url or card.contact or card.instructions_in_source):
-            continue
-        if not topics.intersection(card.topics):
-            continue
-        matched = match(card, profile, topics)
-        if matched is None:
-            continue
-        score, reasons = matched
-        deadline = card.deadline.timestamp() if card.deadline else float("inf")
-        published = raw.source_published_at or raw.created_at
-        if published.tzinfo is None:
-            published = published.replace(tzinfo=timezone.utc)
-        ranked.append(((-score, deadline, -published.timestamp(), raw.id), serialize(raw, card, reasons)))
-
-    ranked.sort(key=lambda result: result[0])
-    return {"profile_complete": True, "items": [item for _, item in ranked[:3]]}

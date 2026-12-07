@@ -1,8 +1,8 @@
 """Read recent text publications from supported public student sources."""
 
-import asyncio
+import json
 import re
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timedelta, timezone
 from typing import Literal
 from urllib.parse import urljoin, urlsplit
 
@@ -13,12 +13,12 @@ from pydantic import BaseModel, field_validator, model_validator
 from app.core.config import settings
 from app.schemas.raw_content import RawContentCreate
 from app.services.publication import MOSCOW
+from app.services.student_opportunities import source_candidate
 from app.services.telegram_source import TelegramFetchError, TelegramMessage, clean_channel, fetch_channel_messages
 
 LIMIT = 25
 RKSI_URL = "https://rksi.ru/umirhack2026"
 VK_USERNAME = re.compile(r"[a-z0-9][a-z0-9_.-]{1,63}\Z")
-URL_IN_TEXT = re.compile(r"https?://[^\s<>\"]+")
 
 
 class SourceUnavailable(Exception):
@@ -58,10 +58,6 @@ class StudentSource(BaseModel):
         return self
 
 
-def text_links(text):
-    return [match.rstrip(".,;:!?)]}") for match in URL_IN_TEXT.findall(text)]
-
-
 def telegram_record(message: TelegramMessage):
     return RawContentCreate(
         source_type="telegram", external_id=message.external_id,
@@ -72,45 +68,72 @@ def telegram_record(message: TelegramMessage):
     )
 
 
-async def read_telegram_group(username):
-    from telethon import TelegramClient
-    from telethon.errors import RPCError
-    from telethon.sessions import StringSession
-    from telethon.tl.types import Channel, MessageEntityTextUrl
-
+def telegram_export(username: str, contents: str):
     try:
-        async with asyncio.timeout(20):
-            client = TelegramClient(
-                StringSession(settings.TELEGRAM_SESSION), settings.TELEGRAM_API_ID,
-                settings.TELEGRAM_API_HASH, receive_updates=False, flood_sleep_threshold=0,
+        payload = json.loads(contents.lstrip("\ufeff"))
+    except (ValueError, RecursionError) as exc:
+        raise SourceUnavailable("Откройте экспорт Telegram Desktop в формате JSON") from exc
+    messages = payload.get("messages") if isinstance(payload, dict) else None
+    if not isinstance(messages, list):
+        raise SourceUnavailable("Экспортируйте один чат через меню «Экспорт истории чата»")
+    parsed = []
+    for item in messages:
+        if not isinstance(item, dict) or item.get("type") != "message":
+            continue
+        post_id, value = item.get("id"), item.get("text")
+        if type(post_id) is not int or post_id <= 0:
+            continue
+        inline_entities = value if isinstance(value, list) else []
+        if isinstance(value, list):
+            value = "".join(entry if isinstance(entry, str) else entry.get("text", "")
+                            for entry in value if isinstance(entry, str) or
+                            isinstance(entry, dict) and isinstance(entry.get("text"), str))
+        if not isinstance(value, str) or not value.strip():
+            continue
+        try:
+            stamp = datetime.fromtimestamp(int(item["date_unixtime"]), timezone.utc)
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            continue
+        entities = item.get("text_entities")
+        links = tuple(dict.fromkeys(entity["href"]
+                                   for entity in [*inline_entities, *(entities if isinstance(entities, list) else [])]
+                                   if isinstance(entity, dict) and isinstance(entity.get("href"), str)))
+        parsed.append(TelegramMessage(username, post_id, value, stamp, links))
+    return sorted(parsed, key=lambda message: message.message_id, reverse=True)[:120]
+
+
+async def read_telegram(username, export_text=None):
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=14)
+    misses = 0
+
+    def stop_after_page(page):
+        nonlocal misses
+        if all(post.published_at and post.published_at < cutoff for post in page):
+            return True
+        if any(source_candidate(telegram_record(post), now) for post in page):
+            misses = 0
+        else:
+            misses += 1
+        return misses >= 2
+
+    if export_text is not None:
+        messages = telegram_export(username, export_text)
+        kept = []
+        for offset in range(0, len(messages), 20):
+            page = messages[offset:offset + 20]
+            kept.extend(page)
+            if stop_after_page(page):
+                break
+        messages = kept
+    else:
+        try:
+            messages = await fetch_channel_messages(
+                username, limit=120, stop_after_page=stop_after_page, page_limit=6,
             )
-            try:
-                await client.connect()
-                if not await client.is_user_authorized():
-                    raise SourceUnavailable("Сессия Telegram не авторизована")
-                channel = await client.get_entity("@" + username)
-                if not isinstance(channel, Channel) or not channel.username:
-                    raise SourceUnavailable("Источник не является публичным каналом или группой")
-                messages = []
-                async for message in client.iter_messages(channel, limit=LIMIT):
-                    if not message.raw_text:
-                        continue
-                    links = [entity.url for entity in message.entities or [] if isinstance(entity, MessageEntityTextUrl)]
-                    messages.append(TelegramMessage(username, message.id, message.raw_text, message.date, tuple(links)))
-                return messages
-            finally:
-                await client.disconnect()
-    except (RPCError, OSError, ValueError, TimeoutError) as exc:
-        raise SourceUnavailable("Не удалось прочитать публичную историю через Telegram API") from exc
-
-
-async def read_telegram(username):
-    try:
-        messages = await fetch_channel_messages(username, limit=LIMIT)
-    except TelegramFetchError as exc:
-        if not (settings.TELEGRAM_API_ID and settings.TELEGRAM_API_HASH and settings.TELEGRAM_SESSION):
-            raise SourceUnavailable("Публичное превью недоступно. Для истории такого чата нужна сессия Telegram.") from exc
-        messages = await read_telegram_group(username)
+        except TelegramFetchError as exc:
+            raise SourceUnavailable("Telegram не даёт публичную ленту этого источника. "
+                                    "Загрузите JSON из Telegram Desktop или выберите публичный канал.") from exc
     return [telegram_record(message) for message in messages]
 
 
@@ -191,9 +214,9 @@ async def read_rksi():
     )]
 
 
-async def read_student_source(source: StudentSource):
+async def read_student_source(source: StudentSource, export_text: str | None = None):
     if source.platform == "telegram":
-        return await read_telegram(source.username)
+        return await read_telegram(source.username, export_text)
     if source.platform == "vk":
-        return await read_vk(source.username)
+        raise SourceUnavailable("Чтение VK пока отложено. Выберите Telegram.")
     return await read_rksi()

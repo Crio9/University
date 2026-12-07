@@ -1,5 +1,7 @@
 """Synthetic source posts for a local, credential-free walkthrough."""
 
+from datetime import timedelta
+
 from app.schemas.raw_content import RawContentCreate
 
 
@@ -19,12 +21,12 @@ EXAMPLES = {
 
 def demo_records(origin, now):
     records = []
-    for slug, (title, description) in EXAMPLES.items():
+    for offset, (slug, (title, description)) in enumerate(EXAMPLES.items()):
         source = f"{origin}/api/v1/student/demo/{slug}"
         action = source + "?action=true"
         records.append(RawContentCreate(
             source_type="shortlist_demo", external_id=slug, source_url=source,
-            source_published_at=now,
+            source_published_at=now - timedelta(seconds=offset),
             raw_text=f"{title}\n{description}\nПодать заявку: {action}",
             ingest_metadata={"title": title, "links": [action]},
         ))
