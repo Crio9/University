@@ -1,5 +1,6 @@
 from app.db.base import Base
 from app.models.dictionaries import Category, Tag
+from app.models.daily_shortlist import DailyShortlist, ShortlistFeedback
 from app.models.post import Post, post_tags
 from app.models.profile import StaffProfile, StudentProfile, TeacherProfile
 from app.models.raw_content import RawContent, RawContentStatus
@@ -16,6 +17,8 @@ __all__ = [
     "StudentProfile",
     "TeacherProfile",
     "StaffProfile",
+    "DailyShortlist",
+    "ShortlistFeedback",
     "student_interests",
     "University",
     "Faculty",

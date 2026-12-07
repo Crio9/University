@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 # Учетная запись и профиль
 from app.api.auth import router as auth_router
+from app.api.daily_shortlist import router as daily_shortlist_router
 from app.api.profiles import router as profiles_router
 
 # Каталог, публикации и справочные данные
@@ -55,6 +56,7 @@ api_router.include_router(catalog_ingest_router)
 # текущий веб-интерфейс не вызывает.
 api_router.include_router(telegram_ingest_router)
 api_router.include_router(student_sources_router)
+api_router.include_router(daily_shortlist_router)
 
 # /schedule/me и /schedule/group — чтение расписания; POST/PATCH и
 # /schedule/access/grant — управление по ролям. Текущий UI не вызывает.

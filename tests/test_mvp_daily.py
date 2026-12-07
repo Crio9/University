@@ -1,0 +1,79 @@
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import select
+
+from app.models import ShortlistFeedback, Tag
+from app.services.student_sources import SourceUnavailable
+from tests.test_ingest import env  # noqa: F401 - pytest fixture
+
+DAILY = "/api/v1/student/daily"
+
+
+@pytest.mark.asyncio
+async def test_daily_demo_reactions_and_next_day(env, monkeypatch):
+    from app.api import daily_shortlist
+
+    monkeypatch.setattr(daily_shortlist.settings, "STUDENT_DEMO", True)
+    client, headers = env["client"], env["student"]
+    async with env["Session"]() as db:
+        topic = await db.scalar(select(Tag.id).where(Tag.code == "AI_DATA"))
+
+    demo = {"demo": True}
+    assert (await client.post(DAILY, headers=headers, json=demo)).status_code == 202
+    assert (await client.get(DAILY, headers=headers)).json()["status"] == "profile_needed"
+    profile = {"course": 3, "interest_ids": [topic]}
+    assert (await client.put("/api/v1/profile/student", headers=headers, json=profile)).is_success
+    result = (await client.get(DAILY, headers=headers)).json()
+    assert result["status"] == "ready"
+    assert result["demo"]
+    assert {item["title"] for item in result["items"]} == {
+        "Разбор кейса по аналитике", "Интенсив по анализу данных", "Хакатон по ML",
+    }
+
+    item = result["items"][0]
+    assert (await client.get(item["source_url"])).is_success
+    assert "Учебный пример" in (await client.get(item["action_url"])).text
+    for kind in ("opened", "clicked", "dismissed"):
+        reply = await client.post(DAILY + "/feedback", headers=headers, json={
+            "raw_id": item["id"], "kind": kind, "reason": "Уже видел",
+        })
+        assert reply.is_success
+    refreshed = (await client.get(DAILY, headers=headers)).json()
+    assert [row["id"] for row in refreshed["items"]] == [row["id"] for row in result["items"]]
+    assert refreshed["items"][0]["feedback"] == "dismissed"
+
+    async with env["Session"]() as db:
+        events = {entry.kind: entry.reason for entry in await db.scalars(select(ShortlistFeedback))}
+        assert events == {"opened": None, "clicked": None, "dismissed": "Уже видел"}
+
+    real_day = daily_shortlist.moscow_day
+    monkeypatch.setattr(daily_shortlist, "moscow_day", lambda now: real_day(now) + timedelta(days=1))
+    new_day = (await client.get(DAILY, headers=headers)).json()
+    assert new_day["status"] == "new" and new_day["demo"]
+    assert (await client.post(DAILY, headers=headers, json=demo)).status_code == 202
+    next_picks = (await client.get(DAILY, headers=headers)).json()["items"]
+    assert len(next_picks) == 2
+    assert item["id"] not in [row["id"] for row in next_picks]
+
+
+@pytest.mark.asyncio
+async def test_daily_distinguishes_partial_error_and_empty_results(env, monkeypatch):
+    async def fetch(source):
+        if source.username == "it_61job":
+            raise SourceUnavailable("Превью недоступно")
+        return []
+
+    monkeypatch.setattr("app.api.daily_shortlist.read_student_source", fetch)
+    client, headers = env["client"], env["student"]
+    async with env["Session"]() as db:
+        topic = await db.scalar(select(Tag.id).where(Tag.code == "BACKEND"))
+    await client.put("/api/v1/profile/student", headers=headers, json={"course": 3, "interest_ids": [topic]})
+    bad = {"platform": "telegram", "username": "it_61job"}
+    good = {"platform": "vk", "username": "hackrnd"}
+    assert (await client.post(DAILY, headers=headers, json={"sources": [bad, good]})).status_code == 202
+    partial = (await client.get(DAILY, headers=headers)).json()
+    assert partial["status"] == "ready" and partial["items"] == []
+    assert [row["status"] for row in partial["report"]] == ["error", "ok"]
+    assert (await client.post(DAILY, headers=headers, json={"sources": [bad]})).status_code == 202
+    assert (await client.get(DAILY, headers=headers)).json()["status"] == "error"
