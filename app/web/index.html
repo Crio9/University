@@ -14,6 +14,7 @@
           <img src="/assets/dgtu-logo.png" alt="ДГТУ" />Площадка
         </div>
         <nav id="nav" hidden>
+          <button id="editSources" type="button">Источники</button>
           <button id="edit" type="button">Мой профиль</button
           ><button id="logout" type="button">Выйти</button>
         </nav>
@@ -52,8 +53,21 @@
           </button>
         </form>
       </section>
+      <section id="sources" class="panel source-panel" hidden>
+        <h1>Где искать?</h1>
+        <p>Добавь до трёх публичных источников. Подойдут username или ссылки на Telegram и VK.</p>
+        <form id="sourceForm">
+          <div id="sourceRows"></div>
+          <div class="tabs wrap">
+            <button type="button" id="addSource">+ Добавить источник</button>
+            <button class="primary" id="startCollection">Собрать публикации</button>
+          </div>
+        </form>
+        <button id="tryDemo" class="link demo-link" type="button" hidden>Попробовать на учебных публикациях</button>
+      </section>
       <section id="profile" class="panel" hidden>
-        <h1>Мой профиль</h1>
+        <h1>Что тебе подходит?</h1>
+        <p id="profileProgress" role="status" hidden></p>
         <form id="profileForm">
           <label
             >Курс<select name="course" required>
@@ -75,8 +89,8 @@
             <div id="types"></div>
           </fieldset>
           <div class="tabs">
-            <button id="saveProfile" class="primary">Сохранить и открыть ленту</button>
-            <button id="exitProfile" type="button">К возможностям</button>
+            <button id="saveProfile" class="primary">Сохранить и открыть подборку</button>
+            <button id="exitProfile" type="button">К подборке</button>
           </div>
         </form>
       </section>
@@ -94,7 +108,21 @@
         </div>
         <ul id="publicationReport"></ul>
       </section>
+      <section id="daily" hidden>
+        <div class="daily-heading">
+          <p id="dailyDate" class="meta"></p>
+          <h1>Вот что тебе подходит</h1>
+          <p id="dailyStatus" role="status"></p>
+        </div>
+        <ul id="collectionReport" class="collection-report" hidden></ul>
+        <div id="dailyCards"></div>
+        <div class="tabs wrap daily-footer">
+          <button id="retryDaily" type="button" hidden>Повторить сбор</button>
+          <button id="openCatalog" type="button" class="link" hidden>Посмотреть полный каталог</button>
+        </div>
+      </section>
       <section id="feed" hidden>
+        <button id="backDaily" type="button" class="link">← К моей подборке</button>
         <h1>Возможности</h1>
         <div class="tabs">
           <button id="personalized" aria-pressed="true">Для меня</button

@@ -25,21 +25,24 @@ const formats = {
 let registering = false,
   legacyInterestIds = [],
   view = "personalized",
-  profileReturnView = "all",
   offset = 0,
   requestId = 0;
 const form = $("profileForm").elements;
 let staffSources = [], lastSync = {}, pendingBatch = [], staffSession = 0, statusRequest = 0;
-let pollTimer;
+let pollTimer, dailyTimer;
+let dailyState = null;
 function screen(name) {
-  for (const id of ["auth", "profile", "feed", "staff"]) $(id).hidden = id !== name;
+  for (const id of ["auth", "sources", "profile", "daily", "feed", "staff"]) $(id).hidden = id !== name;
   $("nav").hidden = name === "auth";
-  $("edit").hidden = name !== "feed";
+  $("edit").hidden = !["daily", "feed"].includes(name);
+  $("editSources").hidden = !["daily", "feed"].includes(name);
 }
 function logout() {
   requestId++;
   staffSession++;
   clearTimeout(pollTimer);
+  clearTimeout(dailyTimer);
+  dailyState = null;
   sessionStorage.removeItem("token");
   setRegistration(false);
   $("authForm").reset();
@@ -49,7 +52,7 @@ function errorText(message) {
   $("error").textContent = message;
   $("error").hidden = !message;
 }
-async function api(path, method = "GET", body) {
+async function api(path, method = "GET", body, keepalive = false) {
   const headers = {};
   if (body) headers["Content-Type"] = "application/json";
   if (sessionStorage.token)
@@ -58,6 +61,7 @@ async function api(path, method = "GET", body) {
     method,
     headers,
     body: body && JSON.stringify(body),
+    keepalive,
   });
   if (response.status === 429)
     throw Error("Слишком много запросов. Попробуйте снова через минуту.");
@@ -114,9 +118,12 @@ function checks(id, entries, selected) {
     }),
   );
 }
-async function profile(user, returnView = "all") {
+async function profile(user, duringCollection = false) {
   const id = ++requestId;
-  profileReturnView = returnView;
+  clearTimeout(dailyTimer);
+  $("profileProgress").hidden = !duringCollection;
+  $("profileProgress").textContent = "Пока ты заполняешь профиль, сервис собирает публикации.";
+  $("exitProfile").hidden = !user.profile.profile_complete;
   $("saveProfile").disabled = true;
   $("topics").replaceChildren();
   screen("profile");
@@ -157,7 +164,7 @@ function link(label, url) {
     return null;
   }
 }
-function card(c) {
+function card(c, daily = false) {
   const article = document.createElement("article");
   article.append(
     text(
@@ -182,6 +189,7 @@ function card(c) {
         "meta",
       ),
     );
+  if (daily && !c.deadline) article.append(text("p", "Срок не найден · проверь в объявлении", "meta"));
   if (c.match_reasons.length)
     article.append(
       text(
@@ -197,6 +205,10 @@ function card(c) {
         "reason",
       ),
     );
+  if (daily) {
+    appendDailyActions(article, c);
+    return article;
+  }
   if (c.conditions) article.append(text("p", c.conditions));
   if (c.courses.length) article.append(text("p", "Курсы: " + c.courses.join(", ")));
   if (c.faculties.length) article.append(text("p", "Факультеты: " + c.faculties.join(", ")));
@@ -211,6 +223,7 @@ function card(c) {
   return article;
 }
 async function feed(next = view, append = false) {
+  clearTimeout(dailyTimer);
   const id = ++requestId,
     start = append ? offset : 0;
   const data = await api(
@@ -322,9 +335,8 @@ async function enter() {
     logout();
     throw Error("Для студенческой ленты войдите под аккаунтом студента.");
   }
-  if (user.profile.profile_complete)
-    await feed("personalized");
-  else await profile(user);
+  const id = ++requestId;
+  await refreshDaily(id);
 }
 function setRegistration(enabled) {
   registering = enabled;
@@ -368,13 +380,13 @@ on("profileForm", "submit", async () => {
     interest_ids: [...interests, ...legacyInterestIds],
     preferred_types: chosen("types"),
   });
-  if (id === requestId) await feed("personalized");
+  if (id === requestId) await refreshDaily(++requestId);
 });
 on("edit", "click", async () => {
   const user = await api("/profile/me");
-  if (sessionStorage.token) await profile(user, view);
+  if (sessionStorage.token) await profile(user);
 });
-on("exitProfile", "click", () => feed(profileReturnView));
+on("exitProfile", "click", () => refreshDaily(++requestId));
 on("logout", "click", logout);
 on("all", "click", () => feed("all"));
 on("personalized", "click", () => feed("personalized"));
@@ -400,4 +412,236 @@ on("processPending", "click", async () => {
   await refreshStaffStatus(session);
 });
 on("refreshImport", "click", () => refreshStaffStatus(staffSession));
+
+
+const platforms = { telegram: "Telegram", vk: "VK", website: "РКСИ · UMIRHack" };
+const rksiUrl = "https://rksi.ru/umirhack2026";
+
+function sourceRow(saved = { platform: "telegram", username: "" }) {
+  const row = text("div", "", "source-row");
+  const platform = document.createElement("select");
+  platform.setAttribute("aria-label", "Площадка");
+  for (const [value, label] of Object.entries(platforms)) {
+    const option = text("option", label);
+    option.value = value;
+    platform.append(option);
+  }
+  platform.value = saved.platform;
+  const username = document.createElement("input");
+  username.setAttribute("aria-label", "Username или ссылка");
+  username.placeholder = "@username или ссылка";
+  username.value = saved.username;
+  username.maxLength = 100;
+  const remove = text("button", "×", "remove-source");
+  remove.type = "button";
+  remove.setAttribute("aria-label", "Удалить источник");
+  remove.addEventListener("click", () => {
+    row.remove();
+    syncSourceButtons();
+  });
+  const syncWebsite = () => {
+    username.readOnly = platform.value === "website";
+    if (username.readOnly) username.value = rksiUrl;
+    else if (username.value === rksiUrl) username.value = "";
+  };
+  platform.addEventListener("change", syncWebsite);
+  syncWebsite();
+  row.append(platform, username, remove);
+  $("sourceRows").append(row);
+  syncSourceButtons();
+}
+
+function syncSourceButtons() {
+  const rows = [...$("sourceRows").children];
+  $("addSource").hidden = rows.length >= 3;
+  for (const row of rows) row.querySelector(".remove-source").hidden = rows.length === 1;
+}
+
+function showSources() {
+  requestId++;
+  clearTimeout(dailyTimer);
+  $("sourceRows").replaceChildren();
+  const sources = dailyState?.sources || [];
+  (sources.length ? sources : [undefined]).forEach(sourceRow);
+  $("tryDemo").hidden = !dailyState?.demo_available;
+  screen("sources");
+}
+
+async function startCollection(body, id) {
+  await api("/student/daily", "POST", body);
+  if (id !== requestId) return;
+  if (!dailyState?.profile_complete) {
+    const user = await api("/profile/me");
+    if (id === requestId) await profile(user, true);
+    return;
+  }
+  await refreshDaily(id);
+}
+
+function savedCollection(data, retry = false) {
+  return { demo: data.demo, sources: data.sources, retry };
+}
+
+async function refreshDaily(id, autoStart = true) {
+  clearTimeout(dailyTimer);
+  const data = await api("/student/daily");
+  if (id !== requestId) return;
+  dailyState = data;
+  if (data.status === "new") {
+    if (autoStart && (data.demo || data.sources.length)) {
+      if (data.profile_complete) {
+        data.status = "collecting";
+        renderDaily(data);
+      }
+      await startCollection(savedCollection(data), id);
+    } else {
+      showSources();
+    }
+    return;
+  }
+  if (data.status === "profile_needed" || (!data.profile_complete && data.status === "collecting")) {
+    const user = await api("/profile/me");
+    if (id === requestId) await profile(user, data.status === "collecting");
+    return;
+  }
+  renderDaily(data);
+  if (data.status === "collecting") {
+    dailyTimer = setTimeout(() => refreshDaily(id).catch((err) => {
+      if (id === requestId) errorText(err.message);
+    }), 1500);
+  }
+}
+
+function renderDaily(data) {
+  const [year, month, day] = data.day.split("-").map(Number);
+  const date = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" })
+    .format(new Date(Date.UTC(year, month - 1, day)));
+  $("dailyDate").textContent = data.demo ? date + " · Учебная подборка" : date + " · Твоя подборка";
+  const statuses = {
+    collecting: "Читаем публикации и проверяем, что подходит под твои интересы…",
+    interrupted: "Сбор прервался. Попробуй запустить его снова.",
+    error: "Не удалось прочитать выбранные источники.",
+    ready: data.items.length
+      ? "Из твоих источников, по твоим интересам."
+      : "Сегодня в этих источниках подходящих возможностей не нашлось.",
+  };
+  $("dailyStatus").textContent = statuses[data.status];
+  $("dailyCards").replaceChildren(...data.items.map((item) => card(item, true)));
+  const failures = data.report.filter((item) => item.status === "error");
+  $("collectionReport").replaceChildren(...failures.map((item) =>
+    text("li", platforms[item.source.platform] + " · " + item.source.username + " — " + item.reason),
+  ));
+  $("collectionReport").hidden = !failures.length;
+  $("retryDaily").hidden = !(failures.length || data.status === "interrupted");
+  $("openCatalog").hidden = data.status !== "ready";
+  screen("daily");
+}
+
+function sendReaction(rawId, kind, reason) {
+  return api("/student/daily/feedback", "POST", { raw_id: rawId, kind, reason }, true);
+}
+
+function appendDailyActions(article, item) {
+  const action = link(item.action_url ? "Перейти к участию ↗" : "Открыть объявление ↗",
+    item.action_url || item.source_url);
+  const source = item.action_url && item.action_url !== item.source_url
+    ? link("Первоисточник ↗", item.source_url) : null;
+  const details = text("details", "", "opportunity-details");
+  details.append(text("summary", "Условия и ссылки"));
+  if (item.conditions) details.append(text("p", item.conditions));
+  if (item.courses.length) details.append(text("p", "Курсы: " + item.courses.join(", ")));
+  if (item.faculties.length) details.append(text("p", "Факультеты: " + item.faculties.join(", ")));
+  if (item.programs.length) details.append(text("p", "Направления: " + item.programs.join(", ")));
+  if (item.contact) details.append(text("p", item.contact));
+  if (!item.conditions && !item.courses.length && !item.contact)
+    details.append(text("p", "Подробные условия — в исходной публикации.", "meta"));
+  let opened = false;
+  function trackOpen() {
+    if (opened) return;
+    opened = true;
+    sendReaction(item.id, "opened").catch(() => { opened = false; });
+  }
+  details.addEventListener("toggle", () => { if (details.open) trackOpen(); });
+  const actions = text("div", "", "opportunity-actions");
+  for (const node of [action, source]) {
+    if (!node) continue;
+    node.className = node === action ? "action-link" : "source-link";
+    node.addEventListener("click", () => {
+      trackOpen();
+      sendReaction(item.id, "clicked").catch(() => {});
+    });
+    actions.append(node);
+  }
+  const feedback = text("div", "", "feedback");
+  const dismiss = text("button", "Неинтересно");
+  const applied = text("button", "Откликнулся");
+  dismiss.type = applied.type = "button";
+  const reasonForm = text("form", "", "feedback-reason");
+  reasonForm.hidden = true;
+  const reason = document.createElement("input");
+  reason.maxLength = 300;
+  reason.placeholder = "Причина (необязательно)";
+  reason.setAttribute("aria-label", "Почему неинтересно");
+  const save = text("button", "Сохранить");
+  const close = text("button", "Отмена");
+  close.type = "button";
+  reasonForm.append(reason, save, close);
+  const status = text("span", "", "meta");
+  status.setAttribute("role", "status");
+  function mark(kind) {
+    dismiss.setAttribute("aria-pressed", String(kind === "dismissed"));
+    applied.setAttribute("aria-pressed", String(kind === "applied"));
+    status.textContent = kind === "dismissed" ? "Отмечено как неинтересное" :
+      kind === "applied" ? "Отклик отмечен" : "";
+  }
+  mark(item.feedback);
+  dismiss.addEventListener("click", () => {
+    reasonForm.hidden = !reasonForm.hidden;
+    if (!reasonForm.hidden) reason.focus();
+  });
+  close.addEventListener("click", () => { reasonForm.hidden = true; dismiss.focus(); });
+  applied.addEventListener("click", async () => {
+    applied.disabled = true;
+    try {
+      await sendReaction(item.id, "applied");
+      mark("applied");
+      reasonForm.hidden = true;
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      applied.disabled = false;
+    }
+  });
+  reasonForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    save.disabled = true;
+    try {
+      await sendReaction(item.id, "dismissed", reason.value.trim());
+      mark("dismissed");
+      reasonForm.hidden = true;
+      dismiss.focus();
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      save.disabled = false;
+    }
+  });
+  feedback.append(dismiss, applied, status, reasonForm);
+  article.append(details, actions, feedback);
+}
+
+on("addSource", "click", () => sourceRow());
+on("editSources", "click", showSources);
+on("sourceForm", "submit", () => {
+  const sources = [...$("sourceRows").children].map((row) => ({
+    platform: row.querySelector("select").value,
+    username: row.querySelector("input").value.trim(),
+  })).filter((source) => source.username);
+  if (!sources.length) throw Error("Добавь хотя бы один источник");
+  return startCollection({ sources }, ++requestId);
+});
+on("tryDemo", "click", () => startCollection({ demo: true }, ++requestId));
+on("retryDaily", "click", () => startCollection(savedCollection(dailyState, true), ++requestId));
+on("openCatalog", "click", () => feed("all"));
+on("backDaily", "click", () => refreshDaily(++requestId));
 if (sessionStorage.token) enter().catch((err) => errorText(err.message));

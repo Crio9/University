@@ -214,3 +214,145 @@ a {
     font-size: 14px;
   }
 }
+.wrap {
+  flex-wrap: wrap;
+}
+.source-panel {
+  max-width: 720px;
+}
+.source-panel > p,
+#profileProgress {
+  color: #50657a;
+}
+.source-row {
+  display: grid;
+  grid-template-columns: minmax(100px, 0.6fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.remove-source {
+  font-size: 19px;
+  padding: 6px 12px;
+}
+.source-panel .tabs {
+  margin-top: 20px;
+}
+.demo-link {
+  margin: 24px 0 0;
+  padding-left: 0;
+}
+.daily-heading {
+  margin-bottom: 20px;
+}
+#dailyDate {
+  margin: 0 0 8px;
+  font-weight: 650;
+}
+#daily h1 {
+  margin-bottom: 10px;
+}
+#dailyStatus {
+  color: #50657a;
+  margin: 0;
+}
+#dailyCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 14px;
+}
+#dailyCards article {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  border-top: 4px solid #185a96;
+  box-shadow: 0 8px 26px #173a5910;
+  overflow-wrap: anywhere;
+}
+#dailyCards article > .meta:first-child {
+  font-weight: 720;
+  color: #174c7c;
+}
+#dailyCards .reason {
+  background: #e8f4ee;
+  border-radius: 7px;
+  padding: 5px 8px;
+  font-size: 14px;
+}
+.opportunity-details {
+  margin: 10px 0 15px;
+}
+.opportunity-details summary {
+  color: #385571;
+  cursor: pointer;
+}
+.opportunity-actions {
+  margin-top: auto;
+  padding-top: 6px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.action-link {
+  padding: 9px 13px;
+  border-radius: 8px;
+  color: white;
+  background: #123d70;
+  text-decoration: none;
+  font-weight: 620;
+}
+.source-link {
+  font-size: 14px;
+}
+.feedback {
+  border-top: 1px solid #e4ebf3;
+  width: 100%;
+  margin-top: 17px;
+  padding-top: 13px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.feedback button {
+  font-size: 13px;
+  padding: 5px 8px;
+}
+.feedback button[aria-pressed="true"] {
+  color: #174c7c;
+  background: #ecf4ff;
+}
+.feedback-reason {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+}
+.feedback-reason input {
+  min-width: 0;
+  flex: 1 1 100%;
+}
+.daily-footer {
+  margin-top: 22px;
+}
+.collection-report {
+  padding: 12px 12px 12px 34px;
+  color: #593907;
+  background: #fcf4e3;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+#backDaily {
+  margin: 0 0 10px;
+  padding-left: 0;
+}
+@media (max-width: 380px) {
+  .source-row {
+    grid-template-columns: 1fr auto;
+  }
+  .source-row input {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
