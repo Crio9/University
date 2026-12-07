@@ -87,7 +87,7 @@ def automatic_publication_reasons(raw, card):
     metadata = getattr(raw, "ingest_metadata", None) or {}
     reasons = []
     # Do not infer remote participation from online registration alone.
-    remote = re.search(r"(?:онлайн[- ](?:хакатон|стажировка|курс|лекция|митап|семинар|формат)|(?:формат|участие|пройд[её]т|работа)\s*[:—–-]?\s*(?:полностью\s+)?(?:онлайн|удал[её]нно)|полностью онлайн)", text)
+    remote = re.search(r"(?:онлайн[- ](?:хакатон|стажировк[аеуи]\b|курс|лекция|митап|семинар|формат)|(?:формат|участие|пройд[её]т|работа)\s*[:—–-]?\s*(?:полностью\s+)?(?:онлайн|удал[её]нно)|полностью онлайн)", text)
     local = audience_key(card.city or "") == "ростов-на-дону" and re.search(r"ростов[ае]?-на-дону", text)
     if not (remote if card.format == "online" else local and card.format in ("onsite", "hybrid")):
         reasons.append("location_unconfirmed")

@@ -21,6 +21,7 @@ def deadline_in(days):
 
 @pytest.mark.parametrize("text,fmt,city,days,expected", [
     ("Онлайн-хакатон, регистрация открыта. Заявки до {date}", "online", None, 3, "published"),
+    ("Приглашаем на онлайн-стажировку. Регистрация открыта. Заявки до {date}", "online", None, 3, "published"),
     ("Онлайн-хакатон. Регистрация открыта. Регистрация завершается {date}", "online", None, 3, "published"),
     ("В Ростове-на-Дону открыт набор на стажировку. Приём заявок до {date}", "onsite", "Ростов-на-Дону", 4, "published"),
     ("Открыт набор, регистрация онлайн. Заявки до {date}", "online", None, 3, "draft"),
