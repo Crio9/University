@@ -225,3 +225,5 @@ __marimo__/
 /review/
 
 /.local/
+
+/frontend/node_modules/

@@ -21,3 +21,7 @@ review/
 .DS_Store
 
 /.local/
+
+frontend/node_modules
+frontend/dist
+frontend/.env*
