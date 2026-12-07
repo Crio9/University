@@ -152,6 +152,7 @@ a, button { -webkit-tap-highlight-color: transparent; }
 .source-row { display: flex; align-items: end; gap: .7rem; }
 .source-row > label:first-child { flex: 0 1 11rem; }
 .source-row > label:nth-child(2) { flex: 1 1 0; min-width: 0; }
+.export-field { margin-top: .55rem; color: var(--muted); font-size: .8rem; }
 .remove-source { min-height: 46px; flex-shrink: 0; }
 .align-start { justify-self: start; }
 .under-form { margin-top: .9rem; }
@@ -208,12 +209,6 @@ a, button { -webkit-tap-highlight-color: transparent; }
 .rose { --cover: #4c1526; --card-accent: #ff7390; border-color: #8b3249; }
 .lilac { --cover: #302136; --card-accent: #cdb0dd; }
 .slate { --cover: #202a3b; --card-accent: #abc2dd; }
-.catalog-list { display: grid; gap: .65rem; margin-top: 1.15rem; }
-.catalog-card { --card-accent: var(--muted); border-radius: 11px; }
-.catalog-card .opportunity-content { gap: .48rem; padding: 1rem 1.2rem; }
-.catalog-card .card-end { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), max-content)); align-items: center; gap: .55rem 1rem; }
-.catalog-card .card-cta { min-height: 36px; width: auto; }
-.catalog-card .why { border: 0; padding-top: 0; }
 .cover {
   display: flex;
   align-items: center;
@@ -266,19 +261,6 @@ a, button { -webkit-tap-highlight-color: transparent; }
 .reaction-label { color: var(--card-accent); font-size: .75rem; }
 .page-actions { justify-content: center; padding-block: 1.35rem 2.5rem; }
 .page-space h1 { margin-block: .4rem 1.25rem; }
-.catalog-modes { margin-bottom: 1.15rem; }
-.catalog-modes [aria-pressed="true"] { border-color: #b7415c; background: #351822; }
-.staff { max-width: 930px; }
-.staff h2 { margin: 1.6rem 0 .55rem; font-size: 1.25rem; }
-.staff-list { padding: 0; list-style: none; }
-.staff-list li {
-  display: grid;
-  gap: .25rem;
-  border-bottom: 1px solid var(--line);
-  padding: .65rem 0;
-  overflow-wrap: anywhere;
-}
-.staff-list li span { color: var(--muted); font-size: .85rem; }
 
 @media (max-width: 950px) {
   .picks-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

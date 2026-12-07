@@ -71,6 +71,8 @@ export interface Daily {
   day: string;
   status: "new" | "collecting" | "interrupted" | "error" | "profile_needed" | "ready";
   demo_available: boolean;
+  ai_available: boolean;
+  classifier: "nvidia" | "rules" | "fallback" | null;
   demo: boolean;
   sources: Source[];
   profile_complete: boolean;
@@ -81,7 +83,8 @@ export interface Daily {
   items: Opportunity[];
 }
 
-export type Collection = { demo: true; retry?: boolean } | { sources: Source[]; retry?: boolean };
+export type Collection = { demo: true; retry?: boolean; use_ai?: boolean }
+  | { sources: Source[]; retry?: boolean; telegram_exports?: Record<string, string> };
 
 type RequestOptions = {
   method?: "GET" | "POST" | "PUT";

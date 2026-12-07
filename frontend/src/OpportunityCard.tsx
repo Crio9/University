@@ -78,7 +78,7 @@ function CardFeedback({ item }: { item: Opportunity }) {
   </div>;
 }
 
-export function OpportunityCard({ item, index, daily = false }: { item: Opportunity; index: number; daily?: boolean }) {
+export function OpportunityCard({ item, index }: { item: Opportunity; index: number }) {
   const opened = useRef(false);
   const primaryUrl = safeUrl(item.action_url);
   const original = safeUrl(item.source_url);
@@ -93,47 +93,46 @@ export function OpportunityCard({ item, index, daily = false }: { item: Opportun
   const hasDetails = Boolean(item.conditions || item.contact || item.faculties.length || item.programs.length);
 
   function trackOpen() {
-    if (!daily || opened.current) return;
+    if (opened.current) return;
     opened.current = true;
     sendReaction(item.id, "opened").catch(() => { opened.current = false; });
   }
 
   function trackClick() {
-    if (!daily) return;
     trackOpen();
     sendReaction(item.id, "clicked").catch(() => {});
   }
 
-  return <article className={daily ? `opportunity ${accents[index % accents.length]}` : "opportunity catalog-card"} data-opportunity={item.id}>
-    {daily && <div className="cover"><span className="cover-word">{tag}</span></div>}
+  return <article className={`opportunity ${accents[index % accents.length]}`} data-opportunity={item.id}>
+    <div className="cover"><span className="cover-word">{tag}</span></div>
     <div className="opportunity-content">
-      {(!daily || tag !== type || course) && <div className="card-tags">{(!daily || tag !== type) && <span>{type}</span>}{course && <span>{course}</span>}</div>}
+      {(tag !== type || course) && <div className="card-tags">{(tag !== type) && <span>{type}</span>}{course && <span>{course}</span>}</div>}
       <h2>{item.title}</h2>
-      {(place || item.deadline || daily) && <div className="practical">
+      <div className="practical">
         {place && <span>{place}</span>}
         {item.deadline ? <time dateTime={item.deadline}>{deadlineLabel(item.deadline)}</time>
-          : daily && <span>Срок уточняй в объявлении</span>}
-      </div>}
+          : <span>Срок уточняй в объявлении</span>}
+      </div>
       {item.summary && <p className="description">{item.summary}</p>}
       {matches.length > 0 && <div className="why">
         <h3>Почему тебе подходит</h3>
         <p>{matches.join(" · ")}</p>
       </div>}
       <div className="card-end">
-        {(hasDetails || daily) && <details onToggle={event => { if (event.currentTarget.open) trackOpen(); }}>
+        <details onToggle={event => { if (event.currentTarget.open) trackOpen(); }}>
           <summary>Условия участия</summary>
           {item.conditions && <p>{item.conditions}</p>}
           {item.faculties.length > 0 && <p>Факультеты: {item.faculties.join(", ")}</p>}
           {item.programs.length > 0 && <p>Направления: {item.programs.join(", ")}</p>}
           {item.contact && <p>{item.contact}</p>}
           {!hasDetails && <p>Подробности в исходном объявлении.</p>}
-        </details>}
+        </details>
         {url && <a className="button card-cta wide" href={url} target="_blank" rel="noopener noreferrer" onClick={trackClick}>
           {primaryUrl ? "Перейти к участию" : "Открыть объявление"} <span aria-hidden="true">↗</span>
         </a>}
         {original && primaryUrl !== undefined && original !== primaryUrl && <a className="secondary-link"
           href={original} target="_blank" rel="noopener noreferrer" onClick={trackClick}>Первоисточник ↗</a>}
-        {daily && <CardFeedback item={item} />}
+        <CardFeedback item={item} />
       </div>
     </div>
   </article>;

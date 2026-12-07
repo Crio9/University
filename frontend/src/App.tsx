@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { api, message, sessionExpired, tokenKey } from "./api";
 import type { Account } from "./api";
-import { Staff } from "./Staff";
 import { Student } from "./Student";
 
 import { Header } from "./Header";
@@ -92,15 +91,13 @@ export function App() {
 
   const logout = () => changeSession(null);
   if (!token) return <Auth onLogin={changeSession} />;
-  if (!account || account.role === "teacher") return <>
+  if (!account || account.role !== "student") return <>
     <Header><button className="button" onClick={logout}>Выйти</button></Header>
     <main className="container page-space">
-      {account?.role === "teacher"
-        ? <p className="alert" role="alert">Войди под аккаунтом студента или сотрудника.</p>
+      {account
+        ? <p className="alert" role="alert">Для пилота войди под аккаунтом студента.</p>
         : <p role={error ? "alert" : "status"}>{error || "Загружаем профиль…"}</p>}
     </main>
   </>;
-  return account.role === "student"
-    ? <Student initialProfile={account.profile} onLogout={logout} />
-    : <Staff onLogout={logout} />;
+  return <Student initialProfile={account.profile} onLogout={logout} />;
 }
