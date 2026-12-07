@@ -1,0 +1,62 @@
+from datetime import datetime, timezone
+
+import pytest
+
+from app.models import RawContent
+from app.services.student_opportunities import extracted_card
+from app.services.student_sources import RKSI_URL, StudentSource, vk_records
+
+
+NOW = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)
+
+
+def post(text, **metadata):
+    return RawContent(
+        source_type="telegram", external_id="it_61job:42",
+        raw_text=text, source_url="https://t.me/it_61job/42",
+        source_published_at=NOW, ingest_metadata=metadata,
+    )
+
+
+@pytest.mark.parametrize("text", [
+    "Коллеги, как вы учили Backend?",
+    "Выкладываем итоги хакатона по AI. Спасибо участникам!",
+    "Junior Backend — вакансия закрыта",
+    "Приглашаем на Backend-семинар. Регистрация до 8 декабря.",
+    "Приглашаем на Backend-семинар. Регистрация до 8 декабря 2026 года.",
+])
+def test_discussion_closed_and_expired_posts_do_not_become_cards(text):
+    assert extracted_card(post(text), NOW) is None
+
+
+def test_unknown_deadline_and_verified_contact_link():
+    card = extracted_card(post("Вакансия Junior Backend\nОткликнуться: https://example.org/apply"), NOW)
+    assert card.type == "junior_job"
+    assert card.topics == ["BACKEND"]
+    assert card.deadline is None
+    assert str(card.action_url) == "https://example.org/apply"
+
+
+def test_course_and_short_deadline_are_extracted():
+    card = extracted_card(post("Набираем на стажировку по аналитике только студентов первого курса. "
+                               "Регистрация до 11 декабря: https://example.org/form"), NOW)
+    assert card.type == "internship"
+    assert card.courses == [1]
+    assert card.deadline.isoformat() == "2026-12-11T23:59:59+03:00"
+
+
+def test_rksi_page_remains_expired_even_with_apply_link():
+    assert StudentSource(platform="website", username=RKSI_URL).username == RKSI_URL
+    assert extracted_card(post("Хакатон по AI. Регистрируйся прямо сейчас!",
+                               ends_at="2026-04-05T23:59:59+03:00"), NOW) is None
+
+
+def test_vk_has_stable_per_post_url_and_source_links():
+    rows = vk_records({"response": {"items": [{
+        "id": 8, "owner_id": -77, "date": 1796813000, "text": "Вакансия Backend",
+        "attachments": [{"type": "link", "link": {"url": "https://example.org/apply"}}],
+    }]}})
+    assert rows[0].external_id == "-77_8"
+    assert rows[0].source_url == "https://vk.com/wall-77_8"
+    assert rows[0].ingest_metadata["links"] == ["https://example.org/apply"]
+    assert StudentSource(platform="vk", username="https://vk.ru/HACKRND").username == "hackrnd"

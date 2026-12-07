@@ -17,6 +17,7 @@ from app.services import classification
 from app.services.processing import awaiting_classification
 from app.services.profiles import opportunity_profile_complete
 from app.services.publication import active, automatic_publication_reasons, publication_error
+from app.services.student_opportunities import match, serialize
 from app.services.telegram_source import clean_channel
 
 router = APIRouter(tags=["opportunities"])
@@ -35,11 +36,6 @@ def draft(raw):
         except ValidationError:
             return ReviewedOpportunity()
     return ReviewedOpportunity.model_validate(data)
-
-
-def serialize(raw, card, reasons):
-    return dict(card.model_dump(mode="json"), id=raw.id, source_url=raw.source_url,
-                source_published_at=raw.source_published_at, match_reasons=reasons)
 
 
 def draft_reasons(raw, card):
@@ -110,19 +106,6 @@ async def review(raw_id: int, changes: dict, _=staff, db: AsyncSession = Depends
     raw.opportunity_edited = True
     await db.commit()
     return serialize(raw, card, [])
-
-
-def match(card, profile, topics):
-    if card.courses and profile.course not in card.courses:
-        return None
-    overlap = sorted(set(card.topics) & topics)
-    preferred = card.type in (profile.preferred_types or [])
-    reasons = [f"По интересу {topic}" for topic in overlap]
-    if preferred:
-        reasons.append("Вы выбрали этот тип возможности")
-    if card.faculties or card.programs:
-        reasons.append("Уточните условия участия")
-    return 2 * len(overlap) + int(preferred), reasons
 
 
 async def active_records(db, now, *source_filters):

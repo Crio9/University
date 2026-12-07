@@ -1,0 +1,214 @@
+"""Extract and rank actionable student opportunities from a bounded source batch."""
+
+import re
+from datetime import datetime, time, timedelta, timezone
+
+from pydantic import HttpUrl, TypeAdapter, ValidationError
+
+from app.schemas.opportunity import ReviewedOpportunity
+from app.services.announcement_identity import announcement_key
+from app.services.publication import DEADLINE, MONTHS, MOSCOW, OPEN_REGISTRATION, source_datetime
+from app.services.student_sources import text_links
+
+CLOSED = re.compile(
+    r"подведены итоги|итоги\s+(?:хакатона|конкурса)|состоялся\s+(?:хакатон|митап)|"
+    r"(?:регистраци\w*|при[её]м заявок|набор)\s+(?:уже\s+|будет\s+)?"
+    r"(?:закрыт\w*|заверш[её]н\w*|отмен[её]н\w*|откроется|начнётся)|"
+    r"вакансия\s+закрыта|мест\s+нет|билеты\s+закончились|не\s+принимаем\s+заявки|"
+    r"закрыли\s+(?:регистрацию|набор)|спасибо\s+участникам|ищу\s+работу",
+    re.I,
+)
+INVITATION = re.compile(
+    r"\b(?:приглашаем|набираем|наб[оё]р|ищем|регистрация|зарегистрируй\w*|зарегистрироваться|"
+    r"отклик(?:нуться|айтесь)|принимаем|подать заявку|записаться|вакансия|vacancy|hiring|job opening)\b",
+    re.I,
+)
+KINDS = {
+    "internship": r"стажир[оё]в|\bпрактик[ауе]\b|internship",
+    "junior_job": r"ваканси|\bjunior\b|\bjob opening\b|\bhiring\b",
+    "hackathon": r"хакатон|hackathon",
+    "grant": r"\bгрант\w*\b|стипенди",
+    "learning": r"обучени|интенсив|\b(?:онлайн[- ]курс|курсы)\b",
+    "event": r"семинар|митап|вебинар|лекци|мастер[- ]класс|разбор\s+кейса|конференци",
+}
+TOPICS = {
+    "AI_DATA": r"аналитик|\b(?:ai|ml|llm|python для данных)\b|данны[ехм]|машинн\w+ обучен|нейросет",
+    "BACKEND": r"backend|б[эе]кенд|django|fastapi|spring boot|\bjava\b|\bgolang\b",
+    "FRONTEND": r"frontend|фронтенд|\breact\b|\bvue\b|javascript|typescript|веб-разработ",
+    "SECURITY": r"кибербезопас|информационн\w+ безопас|\bctf\b|\bpentest\b",
+    "DEVOPS": r"devops|kubernetes|\bdocker\b|администрирован",
+    "RESEARCH": r"исследован|научн",
+}
+SHORT_DEADLINE = re.compile(
+    r"(?:регистраци\w*|при[её]м заявок|подать заявку|откликнуться|заявки)"
+    r"\s*(?:открыт[аы]?\s*)?[:—–-]?\s*до\s+(\d{1,2})\s+(" + "|".join(MONTHS)
+    + r")\b(?!\s+\d{4})",
+)
+COURSES = re.compile(r"(?:только|для|студент\w*)\s+(?:студент\w*\s+)?(первого|второго|третьего|четв[её]ртого|пятого|шестого|[1-6](?:\s*[-–,и]\s*[1-6])?)(?:-го)?\s+курс")
+COURSE_WORDS = ("первого", "второго", "третьего", "четвертого", "пятого", "шестого")
+APPLY = re.compile(r"регистраци|зарегистрир|отклик|подать заявку|подать анкету|apply|записаться", re.I)
+URL = TypeAdapter(HttpUrl)
+
+
+def utc(value):
+    return value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value
+
+
+def valid_url(value):
+    try:
+        return URL.validate_python(value)
+    except ValidationError:
+        return None
+
+
+def source_deadline(text, published):
+    deadlines = set()
+    for match in DEADLINE.finditer(text):
+        try:
+            if match["iso"]:
+                value = datetime.fromisoformat(match["iso"])
+            elif match["numeric"]:
+                value = datetime.strptime(match["numeric"], "%d.%m.%Y")
+            else:
+                value = datetime(int(match["year"]), MONTHS.index(match["month"]) + 1, int(match["day"]))
+            cutoff = time(int(match["hour"]), int(match["minute"])) if match["hour"] else time(23, 59, 59)
+            deadlines.add(datetime.combine(value.date(), cutoff, MOSCOW))
+        except ValueError:
+            continue
+    for match in SHORT_DEADLINE.finditer(text):
+        if not published:
+            continue
+        baseline = published.astimezone(MOSCOW)
+        try:
+            day = baseline.replace(month=MONTHS.index(match[2]) + 1, day=int(match[1]))
+            if baseline.month == 12 and day.month == 1:
+                day = day.replace(year=day.year + 1)
+            deadlines.add(datetime.combine(day.date(), time(23, 59, 59), MOSCOW))
+        except ValueError:
+            continue
+    # Multiple dates in an announcement may describe different stages.
+    return min(deadlines) if deadlines else None
+
+
+def course_rules(text):
+    courses = set()
+    for match in COURSES.finditer(text):
+        values = match[1].replace("ё", "е")
+        if values in COURSE_WORDS:
+            courses.add(COURSE_WORDS.index(values) + 1)
+            continue
+        numbers = [int(value) for value in re.findall("[1-6]", values)]
+        if len(numbers) == 2 and ("-" in values or "–" in values):
+            courses.update(range(numbers[0], numbers[1] + 1))
+        else:
+            courses.update(numbers)
+    return sorted(courses)
+
+
+def extracted_card(raw, now):
+    if not valid_url(raw.source_url):
+        return None
+    try:
+        reviewed = ReviewedOpportunity.model_validate(raw.opportunity_review) if raw.opportunity_review else None
+    except ValidationError:
+        return None
+    if reviewed and reviewed.status in ("archived", "rejected"):
+        return None
+    if raw.opportunity_edited and (not reviewed or reviewed.status != "published"):
+        return None
+
+    contents = raw.raw_text.casefold()
+    metadata = raw.ingest_metadata or {}
+    published = utc(raw.source_published_at)
+    if CLOSED.search(contents) or metadata.get("registration") in ("closed", "cancelled", "not_started"):
+        return None
+
+    # Reuse an existing classification when possible. A draft can enter the
+    # private shortlist only with independent evidence from its source text.
+    trusted = reviewed is not None and reviewed.status == "published"
+    if reviewed and reviewed.kind in ("report", "cancelled"):
+        return None
+    kind = (reviewed.type if reviewed else None) or next(
+        (kind for kind, pattern in KINDS.items() if re.search(pattern, contents)), None
+    )
+    topics = (reviewed.topics if reviewed else []) or [
+        topic for topic, pattern in TOPICS.items() if re.search(pattern, contents)
+    ]
+    if not kind or not topics:
+        return None
+    if not trusted and not (INVITATION.search(contents) or OPEN_REGISTRATION.search(contents)):
+        return None
+
+    deadline = reviewed.deadline if trusted and reviewed.deadline else source_deadline(contents, published)
+    event_end = utc(source_datetime(metadata.get("ends_at"))) or (reviewed.event_cutoff() if reviewed else None)
+    cutoffs = [value for value in (deadline, event_end, reviewed.review_by if trusted else None) if value]
+    if any(value < now for value in cutoffs):
+        return None
+    if not cutoffs and (not published or published < now - timedelta(days=14)):
+        return None
+
+    links = list(dict.fromkeys(str(url) for value in [*metadata.get("links", []), *text_links(raw.raw_text)]
+                               if (url := valid_url(value))))
+    action = reviewed.action_url if reviewed and (trusted or str(reviewed.action_url) in links) else None
+    if not action:
+        action_candidates = [url for line in raw.raw_text.splitlines() if APPLY.search(line)
+                             for value in text_links(line) if (url := valid_url(value))]
+        if len(set(action_candidates)) == 1:
+            action = action_candidates[0]
+        elif len(links) == 1 and APPLY.search(raw.raw_text):
+            action = valid_url(links[0])
+
+    title = metadata.get("title") or next((line.strip() for line in raw.raw_text.splitlines() if line.strip()), "")
+    base = reviewed or ReviewedOpportunity()
+    return base.model_copy(update={
+        "title": base.title or title[:110], "summary": base.summary or raw.raw_text[:340].strip(),
+        "kind": "open_call", "type": kind, "topics": topics, "deadline": deadline,
+        "action_url": action, "instructions_in_source": True,
+        "courses": sorted(set(base.courses) | set(course_rules(contents))),
+    })
+
+
+def serialize(raw, card, reasons):
+    return dict(card.model_dump(mode="json"), id=raw.id, source_url=raw.source_url,
+                source_published_at=raw.source_published_at, match_reasons=reasons)
+
+
+def match(card, profile, topics):
+    if card.courses and profile.course not in card.courses:
+        return None
+    overlap = sorted(set(card.topics) & topics)
+    preferred = card.type in (profile.preferred_types or [])
+    reasons = [f"По интересу {topic}" for topic in overlap]
+    if preferred:
+        reasons.append("Вы выбрали этот тип возможности")
+    if card.faculties or card.programs:
+        reasons.append("Уточните условия участия")
+    return 2 * len(overlap) + int(preferred), reasons
+
+
+def pick_students_cards(records, profile, topics, excluded, now):
+    ranked = []
+    for raw in records:
+        if raw.id in excluded:
+            continue
+        card = extracted_card(raw, now)
+        if card is None or not topics.intersection(card.topics):
+            continue
+        matched = match(card, profile, topics)
+        if matched is None:
+            continue
+        score, reasons = matched
+        deadline = card.deadline.timestamp() if card.deadline else float("inf")
+        published = utc(raw.source_published_at or raw.created_at)
+        rank = (-score, deadline, -published.timestamp(), raw.id)
+        ranked.append((rank, announcement_key(raw) or raw.id, serialize(raw, card, reasons)))
+
+    seen, picks = set(), []
+    for _, key, item in sorted(ranked, key=lambda row: row[0]):
+        if key in seen:
+            continue
+        seen.add(key)
+        picks.append(item)
+        if len(picks) == 3:
+            break
+    return picks
