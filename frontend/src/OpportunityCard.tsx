@@ -106,7 +106,11 @@ export function OpportunityCard({ item, index }: { item: Opportunity; index: num
   return <article className={`opportunity ${accents[index % accents.length]}`} data-opportunity={item.id}>
     <div className="cover"><span className="cover-word">{tag}</span></div>
     <div className="opportunity-content">
-      {(tag !== type || course) && <div className="card-tags">{(tag !== type) && <span>{type}</span>}{course && <span>{course}</span>}</div>}
+      {(tag !== type || course || !!item.job_levels?.length) && <div className="card-tags">
+        {tag !== type && <span>{type}</span>}
+        {course && <span>{course}</span>}
+        {item.job_levels?.map(level => <span key={level}>{jobLevels[level]}</span>)}
+      </div>}
       <h2>{item.title}</h2>
       <div className="practical">
         {place && <span>{place}</span>}
