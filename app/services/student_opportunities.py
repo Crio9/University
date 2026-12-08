@@ -47,6 +47,8 @@ TOPICS = {
     "RESEARCH": r"исследован|научн",
 }
 JOB_HEADING = re.compile(r"^\W*(?:#?вакансия\b|vacancy\b)", re.I)
+TAG_PREFIX = re.compile(r"^(?:#\w+[\s,;]*)+")
+EXPERIENCED_ROLE = re.compile(r"\b(?:middle|senior|lead|мидл|сеньор|тимлид)\b", re.I)
 SHORT_DEADLINE = re.compile(
     r"(?:регистраци\w*|при[её]м заявок|подать заявку|откликнуться|заявки)"
     r"\s*(?:открыт[аы]?\s*)?[:—–-]?\s*до\s+(\d{1,2})\s+(" + "|".join(MONTHS)
@@ -145,6 +147,13 @@ def extracted_card(raw, now):
     kind = (reviewed.type if reviewed else None) or next(
         (kind for kind, pattern in KINDS.items() if re.search(pattern, contents)), None
     )
+    if not trusted and (kind == "junior_job" or JOB_HEADING.search(heading)):
+        # Telegram vacancies often put a row of hashtags above the actual role.
+        role = next((value for line in lines if (value := TAG_PREFIX.sub("", line).strip())), heading)
+        if EXPERIENCED_ROLE.search(role):
+            return None
+        if JOB_HEADING.search(heading) and not re.search(KINDS["internship"], role, re.I):
+            kind = "junior_job"
     topics = (reviewed.topics if reviewed else []) or [
         topic for topic, pattern in TOPICS.items() if re.search(pattern, contents)
     ]

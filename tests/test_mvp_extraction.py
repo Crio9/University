@@ -68,3 +68,16 @@ def test_vk_explains_common_api_failures_without_echoing_credentials(code, label
     with pytest.raises(SourceUnavailable, match=label) as caught:
         vk_records({"error": {"error_code": code, "request_params": [{"key": "access_token", "value": "secret"}]}})
     assert "secret" not in str(caught.value)
+
+
+@pytest.mark.parametrize("role", ["Senior DevOps Engineer", "Fullstack Developer (Backend, Middle / Senior)"])
+def test_experienced_vacancy_after_hashtags_is_not_a_junior_opportunity(role):
+    card = extracted_card(post(f"#вакансия #backend #devops\n\n{role}\nОткликнуться на сайте."), NOW)
+    assert card is None
+
+
+def test_junior_vacancy_can_mention_internships_and_senior_mentors():
+    card = extracted_card(post("#вакансия #golang #junior #backend\n\nJunior Golang Developer\n"
+                               "Опыт стажировки под руководством Senior-специалиста приветствуется."), NOW)
+    assert card.type == "junior_job"
+    assert card.topics == ["BACKEND"]
