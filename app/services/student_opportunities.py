@@ -8,7 +8,7 @@ from datetime import datetime, time, timedelta, timezone
 from pydantic import HttpUrl, TypeAdapter, ValidationError
 
 from app.models import RawContent
-from app.schemas.opportunity import OpportunityFields, ReviewedOpportunity
+from app.schemas.opportunity import JobLevel, OpportunityFields, ReviewedOpportunity
 from app.services.announcement_identity import announcement_key
 from app.services.publication import DEADLINE, MONTHS, MOSCOW, OPEN_REGISTRATION, source_datetime
 URL_IN_TEXT = re.compile(r"https?://[^\s<>\"]+")
@@ -39,7 +39,7 @@ KINDS = {
     "event": r"семинар|митап|вебинар|лекци|мастер[- ]класс|разбор\s+кейса|конференци",
 }
 TOPICS = {
-    "AI_DATA": r"аналитик|\b(?:ai|ml|llm|python для данных)\b|данны[ехм]|машинн\w+ обучен|нейросет",
+    "AI_DATA": r"аналитик|\b(?:ai|ml|llm|python для данных)\b|\bdata (?:science|engineer|analyst)\w*\b|(?:анализ|инженер)\w*\s+данных|машинн\w+ обучен|нейросет",
     "BACKEND": r"backend|б[эе]кенд|django|fastapi|spring boot|\bjava\b|\bgolang\b",
     "FRONTEND": r"frontend|фронтенд|\breact\b|\bvue\b|javascript|typescript|веб-разработ",
     "SECURITY": r"кибербезопас|информационн\w+ безопас|\bctf\b|\bpentest\b",
@@ -48,7 +48,30 @@ TOPICS = {
 }
 JOB_HEADING = re.compile(r"^\W*(?:#?вакансия\b|vacancy\b)", re.I)
 TAG_PREFIX = re.compile(r"^(?:#\w+[\s,;]*)+")
-EXPERIENCED_ROLE = re.compile(r"\b(?:middle|senior|lead|мидл|сеньор|тимлид)\b", re.I)
+LEVEL_MARKERS: dict[JobLevel, re.Pattern] = {
+    "junior": re.compile(r"\b(?:junior|джуниор|джун|младш\w+)\b", re.I),
+    "middle": re.compile(r"\b(?:middle|mid[- ]level|мидл)\b", re.I),
+    "senior": re.compile(r"\b(?:senior|сеньор|старш\w+)\b", re.I),
+    "lead": re.compile(r"\b(?:teamlead|techlead|team[- ]lead|tech[- ]lead|lead|тимлид|ведущ\w+)\b", re.I),
+}
+LEVEL_FIELD = re.compile(r"^\W*(?:уровень|грейд|level|seniority)(?:\s+(?:позиции|вакансии|кандидата))?\s*[:—–-]", re.I)
+
+
+def vacancy_role(lines, heading):
+    return next((role for line in lines[:6] if (role := TAG_PREFIX.sub("", line).strip())), heading)
+
+
+def vacancy_levels(text: str) -> tuple[JobLevel, ...]:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return ("unknown",)
+    role = vacancy_role(lines, lines[0])
+    field = next((line for line in lines[:16] if LEVEL_FIELD.match(line)), "")
+    levels = tuple(level for level, pattern in LEVEL_MARKERS.items() if pattern.search(f"{role} {field}"))
+    if levels:
+        return levels
+    tags = TAG_PREFIX.match(lines[0])
+    return tuple(level for level, pattern in LEVEL_MARKERS.items() if tags and pattern.search(tags[0])) or ("unknown",)
 SHORT_DEADLINE = re.compile(
     r"(?:регистраци\w*|при[её]м заявок|подать заявку|откликнуться|заявки)"
     r"\s*(?:открыт[аы]?\s*)?[:—–-]?\s*до\s+(\d{1,2})\s+(" + "|".join(MONTHS)
@@ -148,16 +171,15 @@ def extracted_card(raw, now):
         (kind for kind, pattern in KINDS.items() if re.search(pattern, contents)), None
     )
     if not trusted and (kind == "junior_job" or JOB_HEADING.search(heading)):
-        # Telegram vacancies often put a row of hashtags above the actual role.
-        role = next((value for line in lines if (value := TAG_PREFIX.sub("", line).strip())), heading)
-        if EXPERIENCED_ROLE.search(role):
-            return None
+        role = vacancy_role(lines, heading)
         if JOB_HEADING.search(heading) and not re.search(KINDS["internship"], role, re.I):
             kind = "junior_job"
+    if not kind:
+        return None
     topics = (reviewed.topics if reviewed else []) or [
         topic for topic, pattern in TOPICS.items() if re.search(pattern, contents)
     ]
-    if not kind or not topics:
+    if not topics:
         return None
     if not trusted and not (INVITATION.search(contents) or OPEN_REGISTRATION.search(contents)
                             or kind == "junior_job" and JOB_HEADING.search(heading)):
@@ -182,9 +204,12 @@ def extracted_card(raw, now):
         elif len(links) == 1 and APPLY.search(raw.raw_text):
             action = valid_url(links[0])
 
-    title = (metadata.get("title") or heading)[:110]
+    source_title = vacancy_role(lines, heading) if kind == "junior_job" else heading
+    title = (metadata.get("title") or source_title)[:110]
     description = []
     for line in lines[1:]:
+        if kind == "junior_job" and line == source_title:
+            continue
         for link in text_links(line):
             line = line.replace(link, "")
         line = line.strip()
@@ -234,6 +259,7 @@ class StudentOpportunity:
     published_at: datetime | None
     expires_at: datetime
     event_key: str | None
+    job_levels: tuple[JobLevel, ...]
 
 
 def source_candidate(record, now, proposal: OpportunityFields | None = None):
@@ -250,14 +276,18 @@ def source_candidate(record, now, proposal: OpportunityFields | None = None):
     return StudentOpportunity(
         student_post_id(raw.source_type, raw.external_id, raw.source_url), card,
         raw.source_url, published, expires_at, announcement_key(raw),
+        vacancy_levels(record.raw_text) if card.type == "junior_job" else (),
     )
 
 
 def pick_students_cards(candidates, profile, topics, excluded, now):
     ranked = []
+    levels = set(profile.preferred_job_levels or [])
     for candidate in candidates:
         card = candidate.card
         if candidate.id in excluded or candidate.expires_at < now or not topics.intersection(card.topics):
+            continue
+        if levels and candidate.job_levels and levels.isdisjoint(candidate.job_levels):
             continue
         matched = match(card, profile, topics)
         if matched is None:
@@ -269,6 +299,7 @@ def pick_students_cards(candidates, profile, topics, excluded, now):
         item = card.model_dump(mode="json") | {
             "id": candidate.id, "source_url": candidate.source_url,
             "source_published_at": candidate.published_at, "match_reasons": reasons,
+            "job_levels": list(candidate.job_levels),
         }
         ranked.append((rank, candidate.event_key or candidate.id, item))
 

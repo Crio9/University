@@ -2,7 +2,7 @@
 
 import json
 import re
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, time, timezone
 from typing import Literal
 from urllib.parse import urljoin, urlsplit
 
@@ -13,7 +13,6 @@ from pydantic import BaseModel, field_validator, model_validator
 from app.core.config import settings
 from app.schemas.raw_content import RawContentCreate
 from app.services.publication import MOSCOW
-from app.services.student_opportunities import source_candidate
 from app.services.telegram_source import TelegramFetchError, TelegramMessage, clean_channel, fetch_channel_messages
 
 LIMIT = 25
@@ -99,38 +98,16 @@ def telegram_export(username: str, contents: str):
                                    for entity in [*inline_entities, *(entities if isinstance(entities, list) else [])]
                                    if isinstance(entity, dict) and isinstance(entity.get("href"), str)))
         parsed.append(TelegramMessage(username, post_id, value, stamp, links))
-    return sorted(parsed, key=lambda message: message.message_id, reverse=True)[:120]
+    return sorted(parsed, key=lambda message: message.message_id, reverse=True)
 
 
 async def read_telegram(username, export_text=None):
-    now = datetime.now(timezone.utc)
-    cutoff = now - timedelta(days=14)
-    misses = 0
-
-    def stop_after_page(page):
-        nonlocal misses
-        if all(post.published_at and post.published_at < cutoff for post in page):
-            return True
-        if any(source_candidate(telegram_record(post), now) for post in page):
-            misses = 0
-        else:
-            misses += 1
-        return misses >= 2
-
     if export_text is not None:
+        # The upload size is bounded at the API. Scan the whole supplied file.
         messages = telegram_export(username, export_text)
-        kept = []
-        for offset in range(0, len(messages), 20):
-            page = messages[offset:offset + 20]
-            kept.extend(page)
-            if stop_after_page(page):
-                break
-        messages = kept
     else:
         try:
-            messages = await fetch_channel_messages(
-                username, limit=120, stop_after_page=stop_after_page, page_limit=6,
-            )
+            messages = await fetch_channel_messages(username, limit=120, page_limit=6)
         except TelegramFetchError as exc:
             raise SourceUnavailable("Telegram не даёт публичную ленту этого источника. "
                                     "Загрузите JSON из Telegram Desktop или выберите публичный канал.") from exc

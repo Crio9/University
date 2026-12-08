@@ -25,6 +25,7 @@ class StudentProfile(Base):
     )
     catalog_program_id: Mapped[int | None] = mapped_column(ForeignKey("study_programs.id"))
     preferred_types: Mapped[list | None] = mapped_column(JSON)
+    preferred_job_levels: Mapped[list[str] | None] = mapped_column(JSON)
     # Older clients use the group to derive university, faculty and program.
     study_group_id: Mapped[int | None] = mapped_column(
         ForeignKey("study_groups.id", ondelete="RESTRICT"),

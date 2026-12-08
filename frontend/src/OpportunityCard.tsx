@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { api, message, safeUrl, topics, types } from "./api";
+import { api, jobLevels, message, safeUrl, topics, types } from "./api";
 import type { Feedback, Opportunity, OpportunityType, Reaction } from "./api";
 
 const covers: Record<OpportunityType, string> = {

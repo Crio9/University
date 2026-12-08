@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, HttpUrl
 
 OpportunityType = Literal["internship", "junior_job", "hackathon", "grant", "event", "learning"]
+JobLevel = Literal["junior", "middle", "senior", "lead", "unknown"]
 OpportunityTopic = Literal["BACKEND", "FRONTEND", "AI_DATA", "SECURITY", "DEVOPS", "RESEARCH"]
 OPPORTUNITY_TOPICS = frozenset(get_args(OpportunityTopic))
 PublicationState = Literal["draft", "published", "rejected", "archived"]

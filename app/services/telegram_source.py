@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -91,7 +90,6 @@ def parse_telegram_html(html: str, *, channel: str, limit: int = 20) -> list[Tel
 
 async def fetch_channel_messages(
     channel: str, limit: int = 20, *,
-    stop_after_page: Callable[[list[TelegramMessage]], bool] | None = None,
     page_limit: int = MAX_PAGES,
 ) -> list[TelegramMessage]:
     """Request several historical preview pages with bounded network traffic.
@@ -132,8 +130,6 @@ async def fetch_channel_messages(
                 for item in new:
                     messages[item.message_id] = item
                 if not new or len(messages) >= limit:
-                    break
-                if stop_after_page and stop_after_page(new):
                     break
                 if oldest_id is not None and min_seen >= oldest_id:
                     break  # server ignored ?before= or returned same page

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { api, message, platforms, topics, types } from "./api";
-import type { Collection, Daily, OpportunityType, Platform, Profile, Source, Tag } from "./api";
+import { api, message, jobLevels, platforms, topics, types } from "./api";
+import type { Collection, Daily, JobLevel, OpportunityType, Platform, Profile, Source, Tag } from "./api";
 import { OpportunityCard } from "./OpportunityCard";
 import { Header } from "./Header";
 
@@ -120,6 +120,7 @@ function ProfileForm({ profile, tags, busy, collecting, onSave }: {
   const [course, setCourse] = useState(profile.course);
   const [interests, setInterests] = useState(profile.interest_ids || []);
   const [preferredTypes, setPreferredTypes] = useState(profile.preferred_types || []);
+  const [preferredLevels, setPreferredLevels] = useState(profile.preferred_job_levels || []);
   const [error, setError] = useState("");
   const visibleTags = tags.filter(tag => Object.hasOwn(topics, tag.code));
 
@@ -130,7 +131,8 @@ function ProfileForm({ profile, tags, busy, collecting, onSave }: {
       return;
     }
     setError("");
-    onSave({ course, interest_ids: interests, preferred_types: preferredTypes, profile_complete: true });
+    onSave({ course, interest_ids: interests, preferred_types: preferredTypes,
+      preferred_job_levels: preferredLevels, profile_complete: true });
   }
   function toggle<T,>(all: T[], value: T): T[] {
     return all.includes(value) ? all.filter(element => element !== value) : [...all, value];
@@ -164,6 +166,15 @@ function ProfileForm({ profile, tags, busy, collecting, onSave }: {
           {(Object.keys(types) as OpportunityType[]).map(type => <label className="choice" key={type}>
             <input type="checkbox" checked={preferredTypes.includes(type)} onChange={() => setPreferredTypes(toggle(preferredTypes, type))} />
             <span>{types[type]}</span>
+          </label>)}
+        </div>
+      </fieldset>
+      <fieldset disabled={busy}>
+        <legend>Уровень вакансий <small>Без выбора — любой</small></legend>
+        <div className="chips">
+          {(Object.keys(jobLevels) as JobLevel[]).map(level => <label className="choice" key={level}>
+            <input type="checkbox" checked={preferredLevels.includes(level)} onChange={() => setPreferredLevels(toggle(preferredLevels, level))} />
+            <span>{jobLevels[level]}</span>
           </label>)}
         </div>
       </fieldset>
@@ -289,9 +300,9 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
 
   function save(next: Profile) {
     void run(async () => {
-      const { course, interest_ids, preferred_types } = next;
+      const { course, interest_ids, preferred_types, preferred_job_levels } = next;
       const updated = await api<{ profile: Profile }>("/profile/student", {
-        method: "PUT", body: { course, interest_ids, preferred_types },
+        method: "PUT", body: { course, interest_ids, preferred_types, preferred_job_levels },
       });
       setProfile(updated.profile);
       showDay(await api<Daily>("/student/daily"));

@@ -14,11 +14,11 @@ DAILY = "/api/v1/student/daily"
 
 
 @pytest.mark.asyncio
-async def test_public_telegram_stops_at_two_quiet_pages(monkeypatch):
+async def test_public_telegram_keeps_later_candidates_within_fetch_limit(monkeypatch):
     fetched = []
     now = datetime.now(timezone.utc)
 
-    async def fetch(username, limit, *, stop_after_page, page_limit):
+    async def fetch(username, limit, *, page_limit):
         assert username == "example_channel"
         assert limit == 120 and page_limit == 6
         batches = [
@@ -30,14 +30,12 @@ async def test_public_telegram_stops_at_two_quiet_pages(monkeypatch):
         ]
         for message in batches:
             fetched.append(message)
-            if stop_after_page([message]):
-                break
         return fetched
 
     monkeypatch.setattr("app.services.student_sources.fetch_channel_messages", fetch)
     records = await read_telegram("example_channel")
     assert [record.external_id for record in records] == [
-        "example_channel:5", "example_channel:4", "example_channel:3", "example_channel:2",
+        "example_channel:5", "example_channel:4", "example_channel:3", "example_channel:2", "example_channel:1",
     ]
 
 
@@ -89,3 +87,32 @@ async def test_desktop_export_produces_cards_without_saving_posts(env, monkeypat
         assert run.raw_ids == [] and run.items is None
         assert run.sources == [{"platform": "telegram", "username": "it_61job"}]
         assert "user123" not in repr(run.report)
+
+
+@pytest.mark.asyncio
+async def test_export_scans_past_noise_and_levels_filter_jobs_only(env):
+    now = datetime.now(timezone.utc)
+    client, headers = env["client"], env["student"]
+    async with env["Session"]() as db:
+        topic = await db.scalar(select(Tag.id).where(Tag.code == "BACKEND"))
+    entries = [
+        {"id": 1, "text": "#вакансия #backend\nSenior Backend Developer"},
+        {"id": 2, "text": "Вакансия Junior Backend"},
+        {"id": 3, "text": "Приглашаем на Backend-семинар. Регистрация открыта."},
+    ] + [{"id": index, "text": "Разговор о погоде"} for index in range(4, 240)]
+    for entry in entries:
+        entry.update(type="message", date_unixtime=str(int(now.timestamp())))
+    payload = {"sources": [{"platform": "telegram", "username": "example_channel"}],
+               "telegram_exports": {"example_channel": json.dumps({"messages": entries})}}
+    assert (await client.post(DAILY, json=payload, headers=headers)).is_success
+
+    route = "/api/v1/profile/student"
+    assert (await client.put(route, headers=headers, json={"course": 3, "interest_ids": [topic]})).is_success
+    any_level = (await client.get(DAILY, headers=headers)).json()
+    assert any_level["report"][0]["received"] == len(entries)
+    assert {tuple(item["job_levels"]) for item in any_level["items"]} == {("senior",), ("junior",), ()}
+
+    assert (await client.put(route, headers=headers, json={"preferred_job_levels": ["senior"]})).is_success
+    senior = (await client.get(DAILY, headers=headers)).json()
+    assert {tuple(item["job_levels"]) for item in senior["items"]} == {("senior",), ()}
+    assert (await client.put(route, headers=headers, json={"course": 2})).json()["profile"]["preferred_job_levels"] == ["senior"]

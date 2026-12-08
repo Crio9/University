@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app.models import RawContent
-from app.services.student_opportunities import extracted_card
+from app.services.student_opportunities import extracted_card, vacancy_levels
 from app.services.student_sources import RKSI_URL, SourceUnavailable, StudentSource, vk_records
 
 
@@ -70,10 +70,15 @@ def test_vk_explains_common_api_failures_without_echoing_credentials(code, label
     assert "secret" not in str(caught.value)
 
 
-@pytest.mark.parametrize("role", ["Senior DevOps Engineer", "Fullstack Developer (Backend, Middle / Senior)"])
-def test_experienced_vacancy_after_hashtags_is_not_a_junior_opportunity(role):
-    card = extracted_card(post(f"#вакансия #backend #devops\n\n{role}\nОткликнуться на сайте."), NOW)
-    assert card is None
+@pytest.mark.parametrize("role,levels", [
+    ("Senior DevOps Engineer", ("senior",)),
+    ("Fullstack Developer (Backend, Middle / Senior)", ("middle", "senior")),
+])
+def test_vacancy_heading_after_hashtags_preserves_explicit_levels(role, levels):
+    text = f"#вакансия #backend #devops\n\n{role}\nОткликнуться на сайте."
+    card = extracted_card(post(text), NOW)
+    assert card.title == role
+    assert vacancy_levels(text) == levels
 
 
 def test_junior_vacancy_can_mention_internships_and_senior_mentors():
@@ -81,3 +86,12 @@ def test_junior_vacancy_can_mention_internships_and_senior_mentors():
                                "Опыт стажировки под руководством Senior-специалиста приветствуется."), NOW)
     assert card.type == "junior_job"
     assert card.topics == ["BACKEND"]
+
+
+def test_generic_database_work_is_not_an_ai_interest():
+    card = extracted_card(post("Вакансия Backend\nРабота с базами данных и FastAPI."), NOW)
+    assert card.topics == ["BACKEND"]
+
+
+def test_explicit_position_level_can_be_below_the_role_heading():
+    assert vacancy_levels("#вакансия #devops\nDevOps-инженер\nУровень позиции: Senior") == ("senior",)

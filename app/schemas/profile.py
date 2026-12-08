@@ -1,7 +1,7 @@
 from pydantic import BaseModel, Field, model_validator
 
 
-from app.schemas.opportunity import OpportunityType
+from app.schemas.opportunity import JobLevel, OpportunityType
 
 
 class StudentProfileUpdate(BaseModel):
@@ -9,6 +9,7 @@ class StudentProfileUpdate(BaseModel):
     faculty_id: int | None = Field(default=None, gt=0)
     study_program_id: int | None = Field(default=None, gt=0)
     preferred_types: list[OpportunityType] = Field(default_factory=list)
+    preferred_job_levels: list[JobLevel] = Field(default_factory=list, max_length=5)
     university_id: int | None = Field(default=None, gt=0)
     study_group_id: int | None = Field(default=None, gt=0)
     course: int | None = Field(default=None, ge=1, le=6)

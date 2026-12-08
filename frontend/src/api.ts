@@ -9,7 +9,7 @@ export const topics: Record<string, string> = {
 
 export const types = {
   internship: "Стажировка",
-  junior_job: "Junior-вакансия",
+  junior_job: "Вакансия",
   hackathon: "Хакатон",
   grant: "Грант",
   event: "Семинар / мероприятие",
@@ -17,6 +17,14 @@ export const types = {
 };
 
 export type OpportunityType = keyof typeof types;
+export const jobLevels = {
+  junior: "Junior",
+  middle: "Middle",
+  senior: "Senior",
+  lead: "Lead",
+  unknown: "Уровень не указан",
+};
+export type JobLevel = keyof typeof jobLevels;
 export type Platform = "telegram" | "vk" | "website";
 export type Reaction = "opened" | "clicked" | "dismissed" | "applied";
 export type Feedback = "dismissed" | "applied";
@@ -36,6 +44,7 @@ export interface Profile {
   course: number | null;
   interest_ids: number[];
   preferred_types: OpportunityType[];
+  preferred_job_levels: JobLevel[];
   profile_complete: boolean;
 }
 
@@ -64,6 +73,7 @@ export interface Opportunity {
   conditions: string;
   contact: string | null;
   match_reasons: string[];
+  job_levels?: JobLevel[];
   feedback?: Feedback | null;
 }
 

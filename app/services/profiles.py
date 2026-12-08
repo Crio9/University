@@ -43,6 +43,7 @@ async def read_profile(db: AsyncSession, current_user: User) -> dict:
             ),
             "study_program_id": st.catalog_program_id if st else None,
             "preferred_types": (st.preferred_types or []) if st else [],
+            "preferred_job_levels": (st.preferred_job_levels or []) if st else [],
             "faculty_id": (await db.get(StudyProgram, st.catalog_program_id)).faculty_id if st and st.catalog_program_id else None,
         }
     elif current_user.role == "teacher":
@@ -96,6 +97,8 @@ async def update_student_profile(
         raise HTTPException(422, "Unknown interest")
     if "preferred_types" in data.model_fields_set:
         profile.preferred_types = list(dict.fromkeys(data.preferred_types))
+    if "preferred_job_levels" in data.model_fields_set:
+        profile.preferred_job_levels = list(dict.fromkeys(data.preferred_job_levels))
     if data.study_program_id:
         program = await db.scalar(select(StudyProgram).where(StudyProgram.id == data.study_program_id)
                                   .options(selectinload(StudyProgram.faculty).selectinload(Faculty.university)))
