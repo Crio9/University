@@ -57,6 +57,12 @@ export interface Tag {
   code: string;
 }
 
+export interface InterestSuggestions {
+  topics: string[];
+  preferred_types: Exclude<OpportunityType, "learning">[];
+  preferred_job_levels: JobLevel[];
+}
+
 export interface Opportunity {
   id: number;
   title: string;
@@ -75,6 +81,7 @@ export interface Opportunity {
   contact: string | null;
   match_reasons: string[];
   job_levels?: JobLevel[];
+  nvidia_topics?: string[];
   feedback?: Feedback | null;
 }
 
@@ -83,7 +90,7 @@ export interface Daily {
   status: "new" | "collecting" | "interrupted" | "error" | "profile_needed" | "ready";
   demo_available: boolean;
   ai_available: boolean;
-  classifier: "nvidia" | "rules" | "fallback" | null;
+  classifier: "nvidia" | "nvidia_live" | "rules" | "fallback" | null;
   demo: boolean;
   sources: Source[];
   preset: "default" | null;

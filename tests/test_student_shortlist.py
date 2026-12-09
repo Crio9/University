@@ -147,10 +147,12 @@ def test_dondevconf_uses_confirmed_event_date_and_expires():
         <meta property="og:description" content="Митап с докладами о разработке.">
         <h1>DonDevConf Code</h1><div>20 февраля 2027</div><div>Ростов-на-Дону</div>
         <p>Актуальные доклады о современном фронтенде и бэкенде.</p>
+        <span class="sample_tagTitle">AI в разработке</span>
         <p>Ланч входит в стоимость билета.</p>"""
     record = dondevconf_record(html)
     event = source_candidate(record, datetime(2026, 12, 9, tzinfo=timezone.utc))
     assert event.card.type == "event" and event.card.format == "onsite"
+    assert set(event.card.topics) == {"AI_DATA", "BACKEND", "FRONTEND"}
     assert event.card.event_end.date().isoformat() == "2027-02-20"
     assert event.card.conditions.startswith("Участие платное.")
     assert source_candidate(record, event.card.event_end + timedelta(seconds=1)) is None

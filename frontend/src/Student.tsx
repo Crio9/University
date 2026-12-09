@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { api, message, jobLevels, platforms, topics, types } from "./api";
-import type { Collection, Daily, JobLevel, OpportunityType, Profile, Source, Tag } from "./api";
+import type { Collection, Daily, InterestSuggestions, JobLevel, OpportunityType, Profile, Source, Tag } from "./api";
 import { OpportunityCard } from "./OpportunityCard";
 import { Header } from "./Header";
 
@@ -143,18 +143,46 @@ function SourcesForm({ saved, preset, demo, aiAvailable, busy, onStart }: {
   </Setup>;
 }
 
-function ProfileForm({ profile, tags, busy, collecting, onSave }: {
-  profile: Profile; tags: Tag[]; busy: boolean; collecting: boolean; onSave: (value: Profile) => void;
+function ProfileForm({ profile, tags, busy, collecting, aiAvailable, onSave }: {
+  profile: Profile; tags: Tag[]; busy: boolean; collecting: boolean; aiAvailable: boolean;
+  onSave: (value: Profile) => void;
 }) {
   const [course, setCourse] = useState(profile.course);
   const [interests, setInterests] = useState(profile.interest_ids || []);
   const [preferredTypes, setPreferredTypes] = useState((profile.preferred_types || []).filter(type => type !== "learning"));
   const [preferredLevels, setPreferredLevels] = useState(profile.preferred_job_levels || []);
   const [error, setError] = useState("");
+  const [interestText, setInterestText] = useState("");
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestionError, setSuggestionError] = useState("");
+  const [suggestionStatus, setSuggestionStatus] = useState("");
   const visibleTags = tags.filter(tag => Object.hasOwn(topics, tag.code));
+
+  async function suggest() {
+    setSuggesting(true);
+    setSuggestionError("");
+    setSuggestionStatus("");
+    try {
+      const result = await api<InterestSuggestions>("/student/interest-suggestions", {
+        method: "POST", body: { text: interestText.trim() },
+      });
+      const suggestedIds = visibleTags.filter(tag => result.topics.includes(tag.code)).map(tag => tag.id);
+      setInterests(current => [...new Set([...current, ...suggestedIds])]);
+      setPreferredTypes(current => [...new Set([...current, ...result.preferred_types])]);
+      setPreferredLevels(current => [...new Set([...current, ...result.preferred_job_levels])]);
+      setSuggestionStatus(suggestedIds.length || result.preferred_types.length || result.preferred_job_levels.length
+        ? "Проверь выбранные варианты ниже и сохрани анкету."
+        : "В тексте не нашлось подходящих вариантов. Их можно выбрать вручную.");
+    } catch (problem) {
+      setSuggestionError(message(problem));
+    } finally {
+      setSuggesting(false);
+    }
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (suggesting) return;
     if (!course || !visibleTags.some(tag => interests.includes(tag.id))) {
       setError(emptyProfileStatus);
       return;
@@ -180,6 +208,21 @@ function ProfileForm({ profile, tags, busy, collecting, onSave }: {
           </label>)}
         </div>
       </fieldset>
+      {aiAvailable && <details className="source-custom">
+        <summary>Подобрать интересы из текста</summary>
+        <div className="stack">
+          <label>Чем ты занимался и что ищешь?
+            <textarea rows={3} maxLength={600} value={interestText} disabled={busy || suggesting}
+              placeholder="Делал API на FastAPI, хочу стажировку"
+              onChange={event => setInterestText(event.target.value)} />
+          </label>
+          <small>Текст будет отправлен в NVIDIA. Анкета сохранится после твоего подтверждения.</small>
+          <button type="button" className="button align-start" disabled={busy || suggesting || interestText.trim().length < 3}
+            onClick={() => void suggest()}>{suggesting ? "Подбираем…" : "Предложить варианты"}</button>
+          {suggestionError && <p className="alert" role="alert">{suggestionError}</p>}
+          {suggestionStatus && <p className="muted" role="status">{suggestionStatus}</p>}
+        </div>
+      </details>}
       <fieldset disabled={busy}>
         <legend>Что тебе интересно?</legend>
         <div className="chips">
@@ -208,7 +251,7 @@ function ProfileForm({ profile, tags, busy, collecting, onSave }: {
         </div>
       </fieldset>
       {error && <p className="alert" role="alert">{error}</p>}
-      <button className="button primary wide" disabled={busy}>{busy ? "Сохраняем…" : "Сохранить и открыть подборку"} <span aria-hidden="true">→</span></button>
+      <button className="button primary wide" disabled={busy || suggesting}>{busy ? "Сохраняем…" : "Сохранить и открыть подборку"} <span aria-hidden="true">→</span></button>
     </form>
   </Setup>;
 }
@@ -243,6 +286,7 @@ function Picks({ daily, profile, tags, busy, onEdit, onRetry }: {
       </div>
       {subtitle && <p className="muted" role="status">{subtitle}</p>}
       {daily.classifier === "nvidia" && <p className="eyebrow">Учебные посты классифицированы NVIDIA</p>}
+      {daily.classifier === "nvidia_live" && <p className="muted">NVIDIA разобрала темы программы DonDevConf.</p>}
       {daily.classifier === "fallback" && <p className="alert" role="status">NVIDIA не завершил проверку. Ниже результат правил.</p>}
       <ul className="profile-summary" aria-label="Твои предпочтения">
         {profile.course && <li>{profile.course} курс</li>}
@@ -367,7 +411,7 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
       {view === "loading" && error && <button className="button" onClick={() => window.location.reload()}>Повторить загрузку</button>}
       {view === "sources" && <SourcesForm saved={daily?.sources || []} preset={daily?.preset ?? null} demo={daily?.demo_available ?? false}
         aiAvailable={daily?.ai_available ?? false} busy={busy} onStart={start} />}
-      {view === "profile" && <ProfileForm profile={profile} tags={tags} busy={busy}
+      {view === "profile" && <ProfileForm profile={profile} tags={tags} busy={busy} aiAvailable={daily?.ai_available ?? false}
         collecting={daily?.status === "collecting"} onSave={save} />}
       {view === "daily" && daily && <Picks daily={daily} profile={profile} tags={tags} busy={busy}
         onEdit={() => { setError(""); setView("profile"); }}

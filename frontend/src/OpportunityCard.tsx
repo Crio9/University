@@ -80,10 +80,12 @@ export function OpportunityCard({ item }: { item: Opportunity }) {
   const type = item.type ? types[item.type] : "Возможность";
   const place = [formats[item.format], item.city].filter(Boolean).join(" · ");
   const course = item.courses.length ? `Курс: ${item.courses.join(", ")}` : "";
-  const interests = item.match_reasons.flatMap(reason => {
+  const interestCodes = item.match_reasons.flatMap(reason => {
     const topic = reason.match(/^По интересу (\w+)$/)?.[1];
-    return topic && topics[topic] ? [topics[topic]] : [];
+    return topic && topics[topic] ? [topic] : [];
   });
+  const interests = interestCodes.map(topic => topics[topic]);
+  const inferred = interestCodes.filter(topic => item.nvidia_topics?.includes(topic)).map(topic => topics[topic]);
   const preferred = item.match_reasons.includes("Вы выбрали этот тип возможности");
   const shortConditions = item.conditions.length <= 85 ? item.conditions : "";
   const detailedConditions = shortConditions ? "" : item.conditions;
@@ -113,6 +115,7 @@ export function OpportunityCard({ item }: { item: Opportunity }) {
         <h3>Почему тебе подходит</h3>
         <p>{interests.length > 0 && <>Совпадает с твоими интересами <strong>{interests.join(", ")}</strong>.</>}
           {preferred && <>{interests.length > 0 && " "}Этот тип есть в твоих предпочтениях.</>}</p>
+        {inferred.length > 0 && <small>Темы из программы, которые определила NVIDIA — {inferred.join(", ")}.</small>}
       </div>}
       <div className="card-end">
         <div className="practical">

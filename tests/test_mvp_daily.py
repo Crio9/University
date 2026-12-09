@@ -1,11 +1,12 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select
 
 from app.models import RawContent, ShortlistFeedback, Tag
+from app.schemas.raw_content import RawContentCreate
 from app.services.processing import pending_raw_ids
-from app.services.student_sources import SourceUnavailable
+from app.services.student_sources import DONDEVCONF_URL, SourceUnavailable
 from tests.test_ingest import env  # noqa: F401 - pytest fixture
 
 DAILY = "/api/v1/student/daily"
@@ -78,6 +79,80 @@ async def test_daily_distinguishes_partial_error_and_empty_results(env, monkeypa
     assert [row["status"] for row in partial["report"]] == ["error", "ok"]
     assert (await client.post(DAILY, headers=headers, json={"sources": [bad]})).status_code == 202
     assert (await client.get(DAILY, headers=headers)).json()["status"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_live_nvidia_adds_an_event_topic_and_leaves_chat_text_local(env, monkeypatch):
+    from app.api import daily_shortlist
+
+    now = datetime.now(timezone.utc)
+    event = RawContentCreate(
+        source_type="website", external_id="event", source_url=DONDEVCONF_URL,
+        raw_text="Митап DonDevConf\nДоклады по Backend.\nРегистрация открыта.",
+        source_published_at=now,
+        ingest_metadata={"published_topics": ["Архитектура", "Инфраструктура и деплой"]},
+    )
+    telegram = RawContentCreate(
+        source_type="telegram", external_id="a:10", source_url="https://t.me/example_channel/10",
+        raw_text="Вакансия DevOps-инженера", source_published_at=now,
+        ingest_metadata={"published_topics": ["Текст чата"]},
+    )
+
+    async def fetch(source, export_text):
+        return [event] if source.platform == "website" else [telegram]
+
+    attempts = []
+
+    async def complete_json(provider, prompt, payload):
+        attempts.append(payload)
+        if len(attempts) > 1:
+            return {"matches": [{"topic": "SECURITY", "published_topic": "Фраза, которой нет в программе"}]}
+        return {"matches": [{"topic": "DEVOPS", "published_topic": "Инфраструктура и деплой"}]}
+
+    monkeypatch.setattr(daily_shortlist.settings, "NVIDIA_API_KEY", "test-token")
+    monkeypatch.setattr(daily_shortlist, "read_student_source", fetch)
+    monkeypatch.setattr("app.services.student_classifier.NVIDIAAIProvider.complete_json", complete_json)
+
+    client, headers = env["client"], env["student"]
+    async with env["Session"]() as db:
+        topic = await db.scalar(select(Tag.id).where(Tag.code == "DEVOPS"))
+    assert (await client.put("/api/v1/profile/student", headers=headers,
+                             json={"course": 3, "interest_ids": [topic]})).is_success
+    sources = [{"platform": "website", "username": DONDEVCONF_URL},
+               {"platform": "telegram", "username": "example_channel"}]
+    assert (await client.post(DAILY, headers=headers, json={"sources": sources})).status_code == 202
+    result = (await client.get(DAILY, headers=headers)).json()
+    assert result["classifier"] == "nvidia_live"
+    assert attempts == [{"published_topics": ["Архитектура", "Инфраструктура и деплой"]}]
+    assert {item["source_url"]: item["nvidia_topics"] for item in result["items"]} == {
+        event.source_url: ["DEVOPS"], telegram.source_url: [],
+    }
+
+    assert (await client.post(DAILY, headers=headers, json={"sources": sources, "retry": True})).status_code == 202
+    result = (await client.get(DAILY, headers=headers)).json()
+    assert result["classifier"] == "fallback"
+    assert [item["source_url"] for item in result["items"]] == [telegram.source_url]
+
+
+@pytest.mark.asyncio
+async def test_nvidia_interest_suggestions_do_not_save_the_profile(env, monkeypatch):
+    from app.api import daily_shortlist
+
+    async def complete_json(provider, prompt, payload):
+        assert payload == {"interests": "Делал API на FastAPI, хочу стажировку"}
+        return {"topics": ["BACKEND"], "preferred_types": ["internship"], "preferred_job_levels": []}
+
+    monkeypatch.setattr(daily_shortlist.settings, "NVIDIA_API_KEY", "test-token")
+    monkeypatch.setattr("app.services.student_classifier.NVIDIAAIProvider.complete_json", complete_json)
+    client, headers = env["client"], env["student"]
+    profile_url = "/api/v1/profile/me"
+    before = (await client.get(profile_url, headers=headers)).json()
+    url = "/api/v1/student/interest-suggestions"
+    body = {"text": "Делал API на FastAPI, хочу стажировку"}
+    assert (await client.post(url, json=body)).status_code == 401
+    response = await client.post(url, headers=headers, json=body)
+    assert response.status_code == 200 and response.json()["topics"] == ["BACKEND"]
+    assert (await client.get(profile_url, headers=headers)).json() == before
 
 
 @pytest.mark.asyncio

@@ -2,13 +2,14 @@
 
 import asyncio
 import logging
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,10 +22,14 @@ from app.services.processing import get_processing_session_factory
 from app.services.profiles import opportunity_profile_complete
 from app.services.publication import MOSCOW
 from app.services.shortlist_demo import EXAMPLES, demo_records
-from app.services.student_classifier import classify_student_batch
+from app.services.student_classifier import (
+    InterestSuggestions, classify_event_topics, classify_student_batch, suggest_student_interests,
+)
 from app.services.student_feed_cache import FeedBatch, get_batch, save_batch
 from app.services.student_opportunities import pick_students_cards, source_candidate, utc
-from app.services.student_sources import DEFAULT_STUDENT_SOURCES, SourceUnavailable, StudentSource, read_student_source
+from app.services.student_sources import (
+    DEFAULT_STUDENT_SOURCES, DONDEVCONF_URL, SourceUnavailable, StudentSource, read_student_source,
+)
 
 router = APIRouter(prefix="/student", tags=["student daily shortlist"])
 student = Depends(require_roles("student"))
@@ -54,7 +59,7 @@ class CollectionRequest(BaseModel):
         if not self.telegram_exports.keys() <= telegram_names:
             raise ValueError("У файла экспорта должен быть выбранный Telegram-источник")
         if self.use_ai and not self.demo:
-            raise ValueError("В пилоте NVIDIA принимает только учебные объявления")
+            raise ValueError("Режим разбора учебных постов доступен только для демо")
         return self
 
     def selected_sources(self):
@@ -65,6 +70,22 @@ class FeedbackRequest(BaseModel):
     raw_id: int = Field(gt=0, le=2**53 - 1)
     kind: Literal["opened", "clicked", "dismissed", "applied"]
     reason: str | None = Field(default=None, max_length=300)
+
+
+class InterestSuggestionRequest(BaseModel):
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=600)]
+
+
+@router.post("/interest-suggestions", response_model=InterestSuggestions)
+async def interest_suggestions(body: InterestSuggestionRequest, user=student):
+    if not settings.NVIDIA_API_KEY:
+        raise HTTPException(503, "NVIDIA не настроена на этом стенде")
+    try:
+        async with asyncio.timeout(15):
+            return await suggest_student_interests(body.text)
+    except Exception as exc:
+        logger.warning("Student interest suggestion failed: %s", type(exc).__name__)
+        raise HTTPException(503, "Не удалось получить подсказку. Можно выбрать интересы вручную.") from exc
 
 
 def moscow_day(now):
@@ -93,6 +114,32 @@ async def fetch_report(source, export_text):
     return {"source": source.model_dump(), "status": "error", "reason": reason}, []
 
 
+async def classify_live_candidates(records, now):
+    candidates = []
+    classifier = "rules"
+    for record in records:
+        candidate = source_candidate(record, now)
+        if candidate is None:
+            continue
+        # Only the official event adapter supplies public agenda labels for the hosted model.
+        if settings.NVIDIA_API_KEY and record.source_type == "website" and record.source_url == DONDEVCONF_URL:
+            published_topics = (record.ingest_metadata or {}).get("published_topics")
+            if published_topics:
+                try:
+                    async with asyncio.timeout(12):
+                        inferred = await classify_event_topics(published_topics)
+                    added = tuple(topic for topic in inferred if topic not in candidate.card.topics)
+                    candidate = replace(candidate, nvidia_topics=added, card=candidate.card.model_copy(
+                        update={"topics": [*candidate.card.topics, *added]},
+                    ))
+                    classifier = "nvidia_live"
+                except Exception as exc:
+                    logger.warning("Student event classification failed: %s", type(exc).__name__)
+                    classifier = "fallback"
+        candidates.append(candidate)
+    return candidates, classifier
+
+
 async def collect_daily(user_id, day, token, body, origin, sessions):
     now = datetime.now(timezone.utc)
     classifier = "rules"
@@ -105,7 +152,9 @@ async def collect_daily(user_id, day, token, body, origin, sessions):
         reports = [report for report, _ in results]
         records = [record for _, batch in results for record in batch]
 
-    if body.use_ai:
+    if not body.demo:
+        candidates, classifier = await classify_live_candidates(records, now)
+    elif body.use_ai:
         try:
             async with asyncio.timeout(25):
                 proposals = await classify_student_batch(records)
@@ -190,7 +239,7 @@ async def daily(user=student, db: AsyncSession = Depends(get_db)):
     sources = saved.sources if saved else []
     result = {
         "day": day, "status": "new", "demo_available": settings.STUDENT_DEMO,
-        "ai_available": settings.STUDENT_DEMO and bool(settings.NVIDIA_API_KEY), "classifier": None,
+        "ai_available": bool(settings.NVIDIA_API_KEY), "classifier": None,
         "demo": saved.demo if saved else False, "sources": sources,
         "preset": "default" if sources == DEFAULT_SOURCE_SELECTION else None,
         "profile_complete": complete, "report": [], "items": [],

@@ -298,12 +298,17 @@ def dondevconf_record(html):
     title_text = heading.get_text(" ", strip=True) if heading else title["content"].strip()
     description_text = next((line for line in page.stripped_strings
                              if line.startswith("Актуальные доклады")), description["content"])
+    published_topics = list(dict.fromkeys(
+        name for tag in page.select('span[class$="_tagTitle"]')
+        if (name := tag.get_text(" ", strip=True)) and len(name) <= 80
+    ))[:20]
     return RawContentCreate(
         source_type="website", external_id=f"dondevconf:code:{ends_at.date()}", source_url=DONDEVCONF_URL,
         raw_text=f"Митап: {title_text}\n{description_text}\nКогда: {day[0]}",
         ingest_metadata={"title": title_text, "ends_at": ends_at.isoformat(), "registration": "announced",
                          "conditions": "Участие платное. Подробности на сайте организатора." if paid else "",
-                         "city": "Ростов-на-Дону", "format": "onsite"},
+                         "city": "Ростов-на-Дону", "format": "onsite", "published_topics": published_topics,
+                         "topic_text": "\n".join([description_text, *published_topics])},
     )
 
 

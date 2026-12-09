@@ -8,7 +8,7 @@ from datetime import datetime, time, timedelta, timezone
 from pydantic import HttpUrl, TypeAdapter, ValidationError
 
 from app.models import RawContent
-from app.schemas.opportunity import JobLevel, OpportunityFields, ReviewedOpportunity
+from app.schemas.opportunity import JobLevel, OpportunityFields, OpportunityTopic, ReviewedOpportunity
 from app.services.announcement_identity import announcement_key
 from app.services.publication import DEADLINE, MONTHS, MOSCOW, OPEN_REGISTRATION, source_datetime
 URL_IN_TEXT = re.compile(r"https?://[^\s<>\"]+")
@@ -348,6 +348,7 @@ class StudentOpportunity:
     expires_at: datetime
     event_key: str | None
     job_levels: tuple[JobLevel, ...]
+    nvidia_topics: tuple[OpportunityTopic, ...] = ()
 
 
 def source_candidate(record, now, proposal: OpportunityFields | None = None):
@@ -387,7 +388,7 @@ def pick_students_cards(candidates, profile, topics, excluded, now):
         item = card.model_dump(mode="json") | {
             "id": candidate.id, "source_url": candidate.source_url,
             "source_published_at": candidate.published_at, "match_reasons": reasons,
-            "job_levels": list(candidate.job_levels),
+            "job_levels": list(candidate.job_levels), "nvidia_topics": list(candidate.nvidia_topics),
         }
         ranked.append((rank, candidate.event_key or candidate.id, item))
 
