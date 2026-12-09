@@ -24,16 +24,18 @@ from app.services.shortlist_demo import EXAMPLES, demo_records
 from app.services.student_classifier import classify_student_batch
 from app.services.student_feed_cache import FeedBatch, get_batch, save_batch
 from app.services.student_opportunities import pick_students_cards, source_candidate, utc
-from app.services.student_sources import SourceUnavailable, StudentSource, read_student_source
+from app.services.student_sources import DEFAULT_STUDENT_SOURCES, SourceUnavailable, StudentSource, read_student_source
 
 router = APIRouter(prefix="/student", tags=["student daily shortlist"])
 student = Depends(require_roles("student"))
 logger = logging.getLogger(__name__)
 COLLECTION_TTL = timedelta(minutes=2)
+DEFAULT_SOURCE_SELECTION = [source.model_dump() for source in DEFAULT_STUDENT_SOURCES]
 
 
 class CollectionRequest(BaseModel):
     sources: list[StudentSource] = Field(default_factory=list, max_length=3)
+    preset: Literal["default"] | None = None
     demo: bool = False
     retry: bool = False
     use_ai: bool = False
@@ -41,8 +43,8 @@ class CollectionRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_sources(self):
-        if self.demo == bool(self.sources):
-            raise ValueError("Выберите от одного до трёх источников или учебный пример")
+        if sum((self.demo, bool(self.sources), self.preset is not None)) != 1:
+            raise ValueError("Выберите готовый набор, свои источники или учебный пример")
         self.sources = list({(source.platform, source.username): source for source in self.sources}.values())
         telegram_names = {source.username for source in self.sources if source.platform == "telegram"}
         self.telegram_exports = {
@@ -54,6 +56,9 @@ class CollectionRequest(BaseModel):
         if self.use_ai and not self.demo:
             raise ValueError("В пилоте NVIDIA принимает только учебные объявления")
         return self
+
+    def selected_sources(self):
+        return DEFAULT_STUDENT_SOURCES if self.preset == "default" else self.sources
 
 
 class FeedbackRequest(BaseModel):
@@ -96,7 +101,7 @@ async def collect_daily(user_id, day, token, body, origin, sessions):
         reports = [{"source": None, "status": "ok", "received": len(records)}]
     else:
         results = await asyncio.gather(*(fetch_report(source, body.telegram_exports.get(source.username))
-                                         for source in body.sources))
+                                         for source in body.selected_sources()))
         reports = [report for report, _ in results]
         records = [record for _, batch in results for record in batch]
 
@@ -144,7 +149,7 @@ async def start_daily(
         raise HTTPException(503, "NVIDIA не настроен на этом стенде")
     now = datetime.now(timezone.utc)
     day = moscow_day(now)
-    sources = [source.model_dump() for source in body.sources]
+    sources = [source.model_dump() for source in body.selected_sources()]
     await lock_student(db, user.id)
     run = await db.get(DailyShortlist, (user.id, day))
     if run and run.sources == sources and run.demo == body.demo and not body.telegram_exports:
@@ -182,10 +187,12 @@ async def daily(user=student, db: AsyncSession = Depends(get_db)):
                                    .order_by(DailyShortlist.day.desc()).limit(1))
     profile, topics = await student_preferences(db, user.id)
     complete = profile is not None and opportunity_profile_complete(profile.course, topics)
+    sources = saved.sources if saved else []
     result = {
         "day": day, "status": "new", "demo_available": settings.STUDENT_DEMO,
         "ai_available": settings.STUDENT_DEMO and bool(settings.NVIDIA_API_KEY), "classifier": None,
-        "demo": saved.demo if saved else False, "sources": saved.sources if saved else [],
+        "demo": saved.demo if saved else False, "sources": sources,
+        "preset": "default" if sources == DEFAULT_SOURCE_SELECTION else None,
         "profile_complete": complete, "report": [], "items": [],
     }
     if run is None:

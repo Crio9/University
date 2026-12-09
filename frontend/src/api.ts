@@ -86,6 +86,7 @@ export interface Daily {
   classifier: "nvidia" | "rules" | "fallback" | null;
   demo: boolean;
   sources: Source[];
+  preset: "default" | null;
   profile_complete: boolean;
   report: (
     | { source: Source; status: "error"; reason: string }
@@ -95,6 +96,7 @@ export interface Daily {
 }
 
 export type Collection = { demo: true; retry?: boolean; use_ai?: boolean }
+  | { preset: "default"; retry?: boolean }
   | { sources: Source[]; retry?: boolean; telegram_exports?: Record<string, string> };
 
 type RequestOptions = {

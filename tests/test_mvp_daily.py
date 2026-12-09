@@ -81,6 +81,42 @@ async def test_daily_distinguishes_partial_error_and_empty_results(env, monkeypa
 
 
 @pytest.mark.asyncio
+async def test_default_preset_reads_all_six_sources_and_keeps_the_manual_limit(env, monkeypatch):
+    from app.api import daily_shortlist
+
+    async def fetch(source, export_text=None):
+        return []
+
+    monkeypatch.setattr(daily_shortlist, "read_student_source", fetch)
+    client, headers = env["client"], env["student"]
+    async with env["Session"]() as db:
+        topic = await db.scalar(select(Tag.id).where(Tag.code == "BACKEND"))
+    assert (await client.put("/api/v1/profile/student", headers=headers,
+                             json={"course": 3, "interest_ids": [topic]})).is_success
+
+    body = {"preset": "default"}
+    assert (await client.post(DAILY, headers=headers, json=body)).status_code == 202
+    result = (await client.get(DAILY, headers=headers)).json()
+    assert result["status"] == "ready" and result["classifier"] == "rules" and result["preset"] == "default"
+    sources = [row["source"] for row in result["report"]]
+    assert result["sources"] == sources and len(sources) == 6
+    assert {source["username"] for source in sources} == {
+        "https://hh.ru/search/vacancy/rss?area=76", "aston_trainee", "https://ddconf.ru/dondevconf-code",
+        "rndtechevents", "hackrnd", "ci_jobs",
+    }
+    assert (await client.post(DAILY, headers=headers, json={"sources": sources})).status_code == 422
+    assert (await client.post(DAILY, headers=headers, json=body | {"sources": sources[:1]})).status_code == 422
+    assert (await client.post(DAILY, headers=headers, json=body | {"use_ai": True})).status_code == 422
+
+    real_day = daily_shortlist.moscow_day
+    monkeypatch.setattr(daily_shortlist, "moscow_day", lambda now: real_day(now) + timedelta(days=1))
+    next_day = (await client.get(DAILY, headers=headers)).json()
+    assert next_day["status"] == "new" and next_day["preset"] == "default"
+    assert (await client.post(DAILY, headers=headers, json={"preset": next_day["preset"]})).status_code == 202
+    assert (await client.get(DAILY, headers=headers)).json()["report"] == result["report"]
+
+
+@pytest.mark.asyncio
 async def test_staff_pending_queue_does_not_pick_student_collection(env):
     async with env["Session"].begin() as db:
         student_row = RawContent(source_type="telegram", external_id="student:1", raw_text="student source",

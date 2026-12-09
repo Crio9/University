@@ -71,6 +71,16 @@ class StudentSource(BaseModel):
         return self
 
 
+DEFAULT_STUDENT_SOURCES = (
+    StudentSource(platform="website", username=HH_ROSTOV_URL),
+    StudentSource(platform="telegram", username="aston_trainee"),
+    StudentSource(platform="website", username=DONDEVCONF_URL),
+    StudentSource(platform="telegram", username="rndtechevents"),
+    StudentSource(platform="telegram", username="hackrnd"),
+    StudentSource(platform="telegram", username="ci_jobs"),
+)
+
+
 def telegram_record(message: TelegramMessage):
     return RawContentCreate(
         source_type="telegram", external_id=message.external_id,

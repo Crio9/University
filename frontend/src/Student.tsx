@@ -11,14 +11,6 @@ const donDevConf = "https://ddconf.ru/dondevconf-code";
 const websiteSources = [rostovJobs, donDevConf, "https://rksi.ru/umirhack2026"];
 const telegram = (username: string): Source => ({ platform: "telegram", username });
 const website = (username: string): Source => ({ platform: "website", username });
-const packs = [
-  { id: "rostov", title: "Старт в Ростове", description: "Вакансии hh.ru, стажировки ASTON с доступным для Ростова форматом и митап DonDevConf.",
-    sources: [website(rostovJobs), telegram("aston_trainee"), website(donDevConf)] },
-  { id: "meetups", title: "IT-встречи и хакатоны", description: "Ростовские анонсы от DonDevConf, RndTech.Events и команды Хакатон ДГТУ.",
-    sources: [website(donDevConf), telegram("rndtechevents"), telegram("hackrnd")] },
-  { id: "centrinvest", title: "Центр-инвест IT", description: "Вакансии и стажировки из карьерного Telegram-канала команды банка. Наборы открываются периодически.",
-    sources: [telegram("ci_jobs")] },
-];
 const offeredTypes = (Object.keys(types) as OpportunityType[]).filter(type => type !== "learning");
 const emptyProfileStatus = "Выбери курс и хотя бы один интерес, чтобы получить персональную подборку.";
 type View = "loading" | "sources" | "profile" | "daily";
@@ -40,15 +32,12 @@ function Setup({ step, children }: { step: "sources" | "profile"; children: Reac
   </div>;
 }
 
-function SourcesForm({ saved, demo, aiAvailable, busy, onStart }: {
-  saved: Source[]; demo: boolean; aiAvailable: boolean; busy: boolean; onStart: (value: Collection) => void;
+function SourcesForm({ saved, preset, demo, aiAvailable, busy, onStart }: {
+  saved: Source[]; preset: Daily["preset"]; demo: boolean; aiAvailable: boolean;
+  busy: boolean; onStart: (value: Collection) => void;
 }) {
-  const active = saved.filter(source => source.platform !== "vk");
-  const [selection, setSelection] = useState(() => active.length ? packs.find(pack =>
-    pack.sources.length === active.length && pack.sources.every((source, index) =>
-      source.platform === active[index].platform && source.username === active[index].username
-    )
-  )?.id ?? "custom" : packs[0].id);
+  const active = preset ? [] : saved.filter(source => source.platform !== "vk");
+  const [custom, setCustom] = useState(active.length > 0);
   const [rows, setRows] = useState<SourceRow[]>(() => (
     (active.length ? active : [{ username: "" }]).map(({ username }, id) => ({ username, id }))
   ));
@@ -64,9 +53,8 @@ function SourcesForm({ saved, demo, aiAvailable, busy, onStart }: {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    const pack = packs.find(item => item.id === selection);
-    if (pack) {
-      onStart({ sources: pack.sources });
+    if (!custom) {
+      onStart({ preset: "default" });
       return;
     }
     const entries = rows.map(({ username, file }) => {
@@ -81,7 +69,7 @@ function SourcesForm({ saved, demo, aiAvailable, busy, onStart }: {
     }
     if (sources.some(source => source.platform === "telegram" && /^https?:\/\//i.test(source.username)
       && !/^https:\/\/(?:t\.me|telegram\.me)\//i.test(source.username))) {
-      setError("Вставь ссылку Telegram. Подключённые сайты уже есть в готовых наборах.");
+      setError("Вставь ссылку Telegram. Подключённые сайты уже есть в «Дефолтике».");
       return;
     }
     if (entries.some(({ source, file }) => file && (!source.username || source.platform !== "telegram" || file.size > maxExportBytes))) {
@@ -107,19 +95,19 @@ function SourcesForm({ saved, demo, aiAvailable, busy, onStart }: {
     <p className="muted">Выбери готовый набор или добавь свои источники. Подборка учитывает интересы и уровень вакансий.</p>
     <form className="stack source-form" onSubmit={submit}>
       <fieldset className="source-options" disabled={submitting}>
-        <legend>Готовые наборы</legend>
-        {packs.map(pack => <label className="source-pack" key={pack.id}>
-          <input type="radio" name="source-selection" checked={selection === pack.id}
-            onChange={() => { setSelection(pack.id); setError(""); }} />
-          <span><strong>{pack.title}</strong><small>{pack.description}</small></span>
-        </label>)}
+        <legend>Источники подборки</legend>
         <label className="source-pack">
-          <input type="radio" name="source-selection" checked={selection === "custom"}
-            onChange={() => { setSelection("custom"); setError(""); }} />
+          <input type="radio" name="source-selection" checked={!custom}
+            onChange={() => { setCustom(false); setError(""); }} />
+          <span><strong>Дефолтик</strong><small>Вакансии hh.ru, стажировки ASTON и Центр-инвест IT, анонсы DonDevConf, RndTech.Events и хакатонов ДГТУ.</small></span>
+        </label>
+        <label className="source-pack">
+          <input type="radio" name="source-selection" checked={custom}
+            onChange={() => { setCustom(true); setError(""); }} />
           <span><strong>Свои источники</strong><small>Ссылка или @username. Для Telegram-чата можно добавить экспорт.</small></span>
         </label>
       </fieldset>
-      {selection === "custom" && <div className="stack source-custom">
+      {custom && <div className="stack source-custom">
         {rows.map(({ id, username, file }, index) => <div className="source-entry" key={id}>
           <div className="source-row">
             <label>Ссылка или @username {rows.length > 1 && index + 1}
@@ -242,7 +230,7 @@ function Picks({ daily, profile, tags, busy, onEdit, onRetry }: {
     error: "Не удалось прочитать выбранные источники.",
     profile_needed: emptyProfileStatus,
     ready: daily.items.length ? ""
-      : "Сегодня совпадений нет. Можно выбрать другой набор источников или изменить интересы.",
+      : "Сегодня совпадений нет. Можно изменить интересы или выбрать свои источники.",
   }[daily.status];
 
   return <>
@@ -351,8 +339,9 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
   }
 
   async function resumeDay(state: Daily, signal?: AbortSignal) {
-    const saved = state.demo && state.demo_available ? { demo: true }
-      : state.sources.length ? { sources: state.sources } : null;
+    const saved: Collection | null = state.demo && state.demo_available ? { demo: true }
+      : state.preset ? { preset: state.preset }
+        : state.sources.length ? { sources: state.sources } : null;
     if (state.status === "new" && saved) {
       await api("/student/daily", { method: "POST", body: saved, signal });
       state = await api<Daily>("/student/daily", { signal });
@@ -376,7 +365,7 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
       {error && <p className="alert top-alert" role="alert">{error}</p>}
       {view === "loading" && !error && <p className="page-space" role="status">Загружаем настройки…</p>}
       {view === "loading" && error && <button className="button" onClick={() => window.location.reload()}>Повторить загрузку</button>}
-      {view === "sources" && <SourcesForm saved={daily?.sources || []} demo={daily?.demo_available ?? false}
+      {view === "sources" && <SourcesForm saved={daily?.sources || []} preset={daily?.preset ?? null} demo={daily?.demo_available ?? false}
         aiAvailable={daily?.ai_available ?? false} busy={busy} onStart={start} />}
       {view === "profile" && <ProfileForm profile={profile} tags={tags} busy={busy}
         collecting={daily?.status === "collecting"} onSave={save} />}
@@ -384,7 +373,7 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
         onEdit={() => { setError(""); setView("profile"); }}
         onRetry={() => start(daily.demo ? {
           demo: true, retry: true, use_ai: daily.ai_available && daily.classifier === "fallback",
-        } : { sources: daily.sources, retry: true })} />}
+        } : daily.preset ? { preset: daily.preset, retry: true } : { sources: daily.sources, retry: true })} />}
     </main>
   </>;
 }
