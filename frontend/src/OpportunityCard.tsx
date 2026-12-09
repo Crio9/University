@@ -1,16 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, jobLevels, message, safeUrl, topics, types } from "./api";
-import type { Feedback, Opportunity, OpportunityType, Reaction } from "./api";
-
-const covers: Record<OpportunityType, string> = {
-  internship: "Практика", junior_job: "Работа", hackathon: "Хакатон",
-  grant: "Грант", event: "Встреча", learning: "Учёба",
-};
+import type { Feedback, Opportunity, Reaction } from "./api";
 
 const formats = { online: "Онлайн", onsite: "Очно", hybrid: "Гибрид", unknown: "" };
 const reasons = ["Не моя тема", "Не подходит время", "Не подходит место", "Уже видел"];
-const accents = ["rose", "lilac", "slate"];
 
 function deadlineLabel(value: string) {
   const endOfDay = value.endsWith("23:59:59+03:00");
@@ -78,19 +72,22 @@ function CardFeedback({ item }: { item: Opportunity }) {
   </div>;
 }
 
-export function OpportunityCard({ item, index }: { item: Opportunity; index: number }) {
+export function OpportunityCard({ item }: { item: Opportunity }) {
   const opened = useRef(false);
   const primaryUrl = safeUrl(item.action_url);
   const original = safeUrl(item.source_url);
   const url = primaryUrl || original;
   const type = item.type ? types[item.type] : "Возможность";
-  const tag = item.type ? covers[item.type] : type;
   const place = [formats[item.format], item.city].filter(Boolean).join(" · ");
   const course = item.courses.length ? `Курс: ${item.courses.join(", ")}` : "";
-  const matches = item.match_reasons.map(reason => reason.replace(/По интересу (\w+)/, (_, code: string) => (
-    `По интересу «${topics[code] || code}»`
-  )));
-  const hasDetails = Boolean(item.conditions || item.contact || item.faculties.length || item.programs.length);
+  const interests = item.match_reasons.flatMap(reason => {
+    const topic = reason.match(/^По интересу (\w+)$/)?.[1];
+    return topic && topics[topic] ? [topics[topic]] : [];
+  });
+  const preferred = item.match_reasons.includes("Вы выбрали этот тип возможности");
+  const shortConditions = item.conditions.length <= 85 ? item.conditions : "";
+  const detailedConditions = shortConditions ? "" : item.conditions;
+  const hasDetails = Boolean(detailedConditions || item.contact || item.faculties.length || item.programs.length);
 
   function trackOpen() {
     if (opened.current) return;
@@ -103,34 +100,37 @@ export function OpportunityCard({ item, index }: { item: Opportunity; index: num
     sendReaction(item.id, "clicked").catch(() => {});
   }
 
-  return <article className={`opportunity ${accents[index % accents.length]}`} data-opportunity={item.id}>
-    <div className="cover"><span className="cover-word">{tag}</span></div>
+  return <article className="opportunity" data-opportunity={item.id}>
     <div className="opportunity-content">
-      {(tag !== type || course || !!item.job_levels?.length) && <div className="card-tags">
-        {tag !== type && <span>{type}</span>}
+      <div className="card-tags">
+        <span className="card-type">{type}</span>
         {course && <span>{course}</span>}
         {item.job_levels?.map(level => <span key={level}>{jobLevels[level]}</span>)}
-      </div>}
-      <h2>{item.title}</h2>
-      <div className="practical">
-        {place && <span>{place}</span>}
-        {item.deadline ? <time dateTime={item.deadline}>{deadlineLabel(item.deadline)}</time>
-          : <span>Срок уточняй в объявлении</span>}
       </div>
+      <h2>{item.title}</h2>
       {item.summary && <p className="description">{item.summary}</p>}
-      {matches.length > 0 && <div className="why">
+      {(interests.length > 0 || preferred) && <div className="why">
         <h3>Почему тебе подходит</h3>
-        <p>{matches.join(" · ")}</p>
+        <p>{interests.length > 0 && <>Совпадает с твоими интересами <strong>{interests.join(", ")}</strong>.</>}
+          {preferred && <>{interests.length > 0 && " "}Этот тип есть в твоих предпочтениях.</>}</p>
       </div>}
       <div className="card-end">
-        <details onToggle={event => { if (event.currentTarget.open) trackOpen(); }}>
+        <div className="practical">
+          {place && <span>{place}</span>}
+          {item.deadline ? <time dateTime={item.deadline}>{deadlineLabel(item.deadline)}</time>
+            : !item.event_end && <span>Срок подачи не указан</span>}
+          {item.event_end && <time dateTime={item.event_end}>
+            {new Intl.DateTimeFormat("ru-RU", { dateStyle: "long", timeZone: "Europe/Moscow" }).format(new Date(item.event_end))}
+          </time>}
+        </div>
+        {shortConditions && <p className="card-condition">{shortConditions}</p>}
+        {hasDetails && <details onToggle={event => { if (event.currentTarget.open) trackOpen(); }}>
           <summary>Условия участия</summary>
-          {item.conditions && <p>{item.conditions}</p>}
+          {detailedConditions && <p>{detailedConditions}</p>}
           {item.faculties.length > 0 && <p>Факультеты: {item.faculties.join(", ")}</p>}
           {item.programs.length > 0 && <p>Направления: {item.programs.join(", ")}</p>}
           {item.contact && <p>{item.contact}</p>}
-          {!hasDetails && <p>Подробности в исходном объявлении.</p>}
-        </details>
+        </details>}
         {url && <a className="button card-cta wide" href={url} target="_blank" rel="noopener noreferrer" onClick={trackClick}>
           {primaryUrl ? "Перейти к участию" : "Открыть объявление"} <span aria-hidden="true">↗</span>
         </a>}

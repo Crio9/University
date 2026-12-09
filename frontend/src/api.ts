@@ -12,7 +12,7 @@ export const types = {
   junior_job: "Вакансия",
   hackathon: "Хакатон",
   grant: "Грант",
-  event: "Семинар / мероприятие",
+  event: "Мероприятие",
   learning: "Обучение",
 };
 
@@ -32,7 +32,7 @@ export type Feedback = "dismissed" | "applied";
 export const platforms: Record<Platform, string> = {
   telegram: "Telegram",
   vk: "VK",
-  website: "РКСИ · UMIRHack",
+  website: "Сайт",
 };
 
 export interface Source {
@@ -65,6 +65,7 @@ export interface Opportunity {
   source_url: string | null;
   action_url: string | null;
   deadline: string | null;
+  event_end: string | null;
   city: string | null;
   format: "online" | "onsite" | "hybrid" | "unknown";
   courses: number[];
