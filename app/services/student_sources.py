@@ -1,10 +1,12 @@
 """Read recent text publications from supported public student sources."""
 
+import asyncio
 import json
 import re
 from datetime import datetime, time, timezone
 from typing import Literal
 from urllib.parse import urljoin, urlsplit
+from xml.etree import ElementTree
 
 import httpx
 from bs4 import BeautifulSoup
@@ -12,11 +14,21 @@ from pydantic import BaseModel, field_validator, model_validator
 
 from app.core.config import settings
 from app.schemas.raw_content import RawContentCreate
-from app.services.publication import MOSCOW
+from app.services.publication import MONTHS, MOSCOW, source_datetime
 from app.services.telegram_source import TelegramFetchError, TelegramMessage, clean_channel, fetch_channel_messages
 
 LIMIT = 25
 RKSI_URL = "https://rksi.ru/umirhack2026"
+HH_ROSTOV_URL = "https://hh.ru/search/vacancy/rss?area=76"
+DONDEVCONF_URL = "https://ddconf.ru/dondevconf-code"
+STUDENT_WEBSITES = {RKSI_URL, HH_ROSTOV_URL, DONDEVCONF_URL}
+HH_RSS_ENDPOINT = "https://hh.ru/search/vacancy/rss"
+HH_QUERIES = (
+    "backend", "Python OR Java OR PostgreSQL", "frontend OR React OR TypeScript",
+    '"аналитик данных" OR "системный аналитик" OR "AI-разработчик"',
+    "DevOps OR SRE OR Kubernetes", '"информационная безопасность" OR "кибербезопасность"',
+    "стажировка AND (разработчик OR аналитик OR DevOps)",
+)
 VK_USERNAME = re.compile(r"[a-z0-9][a-z0-9_.-]{1,63}\Z")
 
 
@@ -36,12 +48,14 @@ class StudentSource(BaseModel):
     @model_validator(mode="after")
     def normalize(self):
         if self.platform == "website":
-            if self.username.rstrip("/") != RKSI_URL:
-                raise ValueError("Для веб-источника поддерживается страница UMIRHack на сайте РКСИ")
-            self.username = RKSI_URL
+            self.username = self.username.rstrip("/")
+            if self.username not in STUDENT_WEBSITES:
+                raise ValueError("Выберите поддерживаемый сайт из готового набора")
             return self
 
         value = self.username
+        if self.platform == "telegram" and re.match(r"(?:t\.me|telegram\.me)/", value, re.I):
+            value = "https://" + value
         if "://" in value:
             url = urlsplit(value)
             hosts = {"t.me", "telegram.me"} if self.platform == "telegram" else {"vk.com", "vk.ru"}
@@ -196,4 +210,98 @@ async def read_student_source(source: StudentSource, export_text: str | None = N
         return await read_telegram(source.username, export_text)
     if source.platform == "vk":
         raise SourceUnavailable("Чтение VK пока отложено. Выберите Telegram.")
+    if source.username == HH_ROSTOV_URL:
+        return await read_hh_rostov()
+    if source.username == DONDEVCONF_URL:
+        return await read_dondevconf()
     return await read_rksi()
+
+
+def hh_rss_records(content):
+    try:
+        root = ElementTree.fromstring(content)
+    except ElementTree.ParseError as exc:
+        raise SourceUnavailable("Не удалось прочитать вакансии из RSS hh.ru") from exc
+    if root.tag != "rss" or root.find("channel") is None:
+        raise SourceUnavailable("hh.ru не вернул ленту вакансий")
+
+    records = []
+    for item in root.findall("channel/item"):
+        title = item.findtext("title", "").strip()
+        link = re.fullmatch(r"https://(?:rostov\.)?hh\.ru/vacancy/(\d+)", item.findtext("link", ""))
+        published = source_datetime(item.findtext("pubDate", ""))
+        if not title or not link or not published or not published.tzinfo:
+            continue
+        description = BeautifulSoup(item.findtext("description", ""), "html.parser").stripped_strings
+        fields = dict(field.split(": ", 1) for field in description if ": " in field)
+        city = fields.get("Регион")
+        if city != "Ростов-на-Дону":
+            continue
+        company = fields.get("Вакансия компании")
+        salary = fields.get("Предполагаемый уровень месячного дохода")
+        details = [f"Компания: {company}." if company else "",
+                   f"Доход: {salary}." if salary and salary != "не указан" else ""]
+        records.append(RawContentCreate(
+            source_type="website", external_id=f"hh:{link[1]}", source_url=link[0],
+            source_published_at=published,
+            raw_text=f"Вакансия\n{title}\n" + "\n".join(filter(None, details)),
+            ingest_metadata={"title": title[:255], "city": city, "topic_text": title},
+        ))
+    return records
+
+
+async def read_hh_rostov():
+    async def search(client, query):
+        response = await client.get(HH_RSS_ENDPOINT, params={
+            "area": 76, "period": 14, "order_by": "publication_time", "text": query,
+        })
+        response.raise_for_status()
+        return hh_rss_records(response.content)
+
+    async with httpx.AsyncClient(timeout=12, follow_redirects=False) as client:
+        results = await asyncio.gather(*(search(client, query) for query in HH_QUERIES), return_exceptions=True)
+    successful = [result for result in results if isinstance(result, list)]
+    if not successful:
+        raise SourceUnavailable("Не удалось получить RSS вакансий hh.ru")
+    return list({record.external_id: record for batch in successful for record in batch}.values())
+
+
+def dondevconf_record(html):
+    page = BeautifulSoup(html, "html.parser")
+    title = page.find("meta", property="og:title")
+    description = page.find("meta", property="og:description")
+    if not title or not description or not title.get("content") or not description.get("content"):
+        raise SourceUnavailable("На сайте DonDevConf не найдено описание митапа")
+    date_pattern = r"(\d{1,2})\s+(" + "|".join(MONTHS) + r")\s+(20\d{2})"
+    day = next((match for line in page.stripped_strings
+                if (match := re.fullmatch(date_pattern, line, re.I))), None)
+    if not day or "Ростов-на-Дону" not in page.get_text(" ", strip=True):
+        raise SourceUnavailable("На сайте DonDevConf не подтверждены дата и город митапа")
+    try:
+        ends_at = datetime(int(day[3]), MONTHS.index(day[2].casefold()) + 1, int(day[1]),
+                           23, 59, 59, tzinfo=MOSCOW)
+    except ValueError as exc:
+        raise SourceUnavailable("На сайте DonDevConf не удалось распознать дату митапа") from exc
+    content = page.get_text(" ", strip=True)
+    paid = bool(re.search(r"стоимост\w*\s+билет", content, re.I))
+    heading = page.find("h1")
+    title_text = heading.get_text(" ", strip=True) if heading else title["content"].strip()
+    description_text = next((line for line in page.stripped_strings
+                             if line.startswith("Актуальные доклады")), description["content"])
+    return RawContentCreate(
+        source_type="website", external_id=f"dondevconf:code:{ends_at.date()}", source_url=DONDEVCONF_URL,
+        raw_text=f"Митап: {title_text}\n{description_text}\nКогда: {day[0]}",
+        ingest_metadata={"title": title_text, "ends_at": ends_at.isoformat(), "registration": "announced",
+                         "conditions": "Участие платное. Подробности на сайте организатора." if paid else "",
+                         "city": "Ростов-на-Дону", "format": "onsite"},
+    )
+
+
+async def read_dondevconf():
+    async with httpx.AsyncClient(timeout=12, follow_redirects=False) as client:
+        try:
+            response = await client.get(DONDEVCONF_URL)
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise SourceUnavailable("Не удалось открыть страницу организатора DonDevConf") from exc
+    return [dondevconf_record(response.text)]

@@ -26,27 +26,35 @@ CLOSED = re.compile(
     re.I,
 )
 INVITATION = re.compile(
-    r"\b(?:приглашаем|набираем|наб[оё]р|ищем|регистрация|зарегистрируй\w*|зарегистрироваться|"
-    r"отклик(?:нуться|айтесь)|принимаем|подать заявку|записаться|hiring|job opening)\b",
+    r"\b(?:приглашаем|набираем|наб[оё]р|ищем|регистраци[яию]|зарегистрируй\w*|зарегистрироваться|"
+    r"отклик(?:нуться|айтесь)|принимаем|подать заявку|записаться|билеты|"
+    r"заполняй(?:те)?\s+форму|открываем\s+стажировку|hiring|job opening)\b",
+    re.I,
+)
+COURSE_OFFER = re.compile(
+    r"\b(?:курсы|курс\s+(?:по|для)|онлайн[- ](?:курс|обучение)|"
+    r"обучение от|(?:на|программа|набор\s+на)\s+(?:курсы?|обучение|интенсив)|семинар\w*)\b",
     re.I,
 )
 KINDS = {
-    "internship": r"стажир[оё]в|\bпрактик[ауе]\b|internship",
-    "junior_job": r"ваканси|\bjunior\b|\bjob opening\b|\bhiring\b",
+    "internship": r"стажир[оё]в|\bстаж[её]р\w*\b|\bпрактик[ауе]\b|internship",
+    "junior_job": r"ваканси|\bjob opening\b|\bhiring\b",
     "hackathon": r"хакатон|hackathon",
     "grant": r"\bгрант\w*\b|стипенди",
-    "learning": r"обучени|интенсив|\b(?:онлайн[- ]курс|курсы)\b",
-    "event": r"семинар|митап|вебинар|лекци|мастер[- ]класс|разбор\s+кейса|конференци",
+    "event": r"митап|meetup|конференци|\bвстреч[ауеи]\s+(?:со?\s+(?:спикер|эксперт|разработчик|команд)|по\s+)",
 }
 TOPICS = {
-    "AI_DATA": r"аналитик|\b(?:ai|ml|llm|python для данных)\b|\bdata (?:science|engineer|analyst)\w*\b|(?:анализ|инженер)\w*\s+данных|машинн\w+ обучен|нейросет",
-    "BACKEND": r"backend|б[эе]кенд|django|fastapi|spring boot|\bjava\b|\bgolang\b",
-    "FRONTEND": r"frontend|фронтенд|\breact\b|\bvue\b|javascript|typescript|веб-разработ",
-    "SECURITY": r"кибербезопас|информационн\w+ безопас|\bctf\b|\bpentest\b",
-    "DEVOPS": r"devops|kubernetes|\bdocker\b|администрирован",
+    "AI_DATA": r"\b(?:ai|ml|llm|python для данных)\b|\bdata (?:science|engineer|analyst)\w*\b|"
+               r"(?:анализ|инженер|аналитик)\w*\s+данных|системн\w+\s+аналитик|машинн\w+ обучен|нейросет|искусственн\w+\s+интеллект",
+    "BACKEND": r"backend|б[эе]кенд|django|fastapi|spring boot|\bjava\b|\bgolang\b|"
+               r"\bpostgresql\b|(?:python[- ]разработ|разработ\w+\s+python)|\bfull[ -]?stack\b",
+    "FRONTEND": r"frontend|фронтенд|\breact\b|\bvue\b|javascript|typescript|веб-разработ|\bfull[ -]?stack\b",
+    "SECURITY": r"кибербезопас|информационн\w+ безопас|инфобез|\bctf\b|\bpentest\b|cyber\s+security",
+    "DEVOPS": r"devops|kubernetes|\bdocker\b|\bsre\b|администрирован|linux\s+инфраструктур|инфраструктур\w+ решений",
     "RESEARCH": r"исследован|научн",
 }
 JOB_HEADING = re.compile(r"^\W*(?:#?вакансия\b|vacancy\b)", re.I)
+VACANCY_LABEL = re.compile(r"^(?:вакансия|vacancy)\s*[:—–-]?\s*$", re.I)
 TAG_PREFIX = re.compile(r"^(?:#\w+[\s,;]*)+")
 LEVEL_MARKERS: dict[JobLevel, re.Pattern] = {
     "junior": re.compile(r"\b(?:junior|джуниор|джун|младш\w+)\b", re.I),
@@ -58,7 +66,8 @@ LEVEL_FIELD = re.compile(r"^\W*(?:уровень|грейд|level|seniority)(?:\
 
 
 def vacancy_role(lines, heading):
-    return next((role for line in lines[:6] if (role := TAG_PREFIX.sub("", line).strip())), heading)
+    return next((role for line in lines[:6] if (role := TAG_PREFIX.sub("", line).strip())
+                 and not VACANCY_LABEL.fullmatch(role)), heading)
 
 
 def vacancy_levels(text: str) -> tuple[JobLevel, ...]:
@@ -80,6 +89,33 @@ SHORT_DEADLINE = re.compile(
 COURSES = re.compile(r"(?:только|для|студент\w*)\s+(?:студент\w*\s+)?(первого|второго|третьего|четв[её]ртого|пятого|шестого|[1-6](?:\s*[-–,и]\s*[1-6])?)(?:-го)?\s+курс")
 COURSE_WORDS = ("первого", "второго", "третьего", "четвертого", "пятого", "шестого")
 APPLY = re.compile(r"регистраци|зарегистрир|отклик|подать заявку|подать анкету|apply|записаться", re.I)
+LINK_OR_TAG = re.compile(r"https?://[^\s<>\"]+|(?<!\w)[@#]\w+", re.I)
+BOILERPLATE = re.compile(
+    r"^(?:ссылк[аи]|(?:онлайн[- ]?)?регистрация|зарегистрируй\w*|зарегистрироваться|"
+    r"отклик\w*|подать\s+\w+|подробност\w*|подробнее|записать\w*|"
+    r"контакт\w*|пиши(?:те)?|когда|где|дедлайн|срок\s+подачи|"
+    r"дата\s+(?:проведения|регистрации)|заявки\s+до|при[её]м\s+заявок|"
+    r"старт\s+(?:набора|группы|программы|стажировки)|заполняй\w*\s+форму|"
+    r"выбирай\w*\s+направление|билеты|ит\s*[—–-]\s*тво[её]\s+призвание)\b",
+    re.I,
+)
+SECTION_LABEL = re.compile(
+    r"^(?:задачи|требования|условия|что\s+(?:будет|предстоит|предлагаем)|"
+    r"для\s+кого|кому\s+подойд[её]т|что\s+нужно|чем\s+предстоит\s+заниматься)\s*[:—–-]?\s*$",
+    re.I,
+)
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[А-ЯЁA-Z])")
+EVENT_DAY = re.compile(
+    r"^\W*(?:когда\s*[:—–-]?\s*|дата\s+проведения\s*[:—–-]?\s*)"
+    r"(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?\s+(" + "|".join(MONTHS) + r")(?:\s+(\d{4}))?\b",
+    re.I | re.M,
+)
+ROLE_DETAIL = re.compile(
+    r"\b(?:впереди|предстоит|на стажировке|реальн\w+ проект\w*|в программе|спикер\w*)\b", re.I,
+)
+EDUCATION_REQUIRED = re.compile(r"\bнужн[оы]\s+оконченн\w+\s+[^.?!\n]*образование\b", re.I)
+REMOTE_NATIONWIDE = re.compile(r"удал[её]нно\s+по\s+всей\s+(?:стране|россии)|из\s+любой\s+точки\s+россии", re.I)
+RUSSIAN_TIMEZONES = re.compile(r"^\s*(?:рф|россия)\s*:?\s*utc\s*\+\s*(\d{1,2})\b", re.I | re.M)
 URL = TypeAdapter(HttpUrl)
 
 
@@ -142,6 +178,46 @@ def course_rules(text):
     return sorted(courses)
 
 
+def short_text(text, limit):
+    if len(text) <= limit:
+        return text
+    prefix = text[:limit - 1]
+    return (prefix.rsplit(" ", 1)[0] if " " in prefix else prefix).rstrip(" ,;:") + "…"
+
+
+def clean_snippet(line):
+    text = LINK_OR_TAG.sub("", line)
+    return re.sub(r"^[^\w«\"(]+", "", " ".join(text.split())).strip(" •|—–-")
+
+
+def source_summary(lines, title, kind):
+    excerpts = []
+    for line in lines:
+        fragment = clean_snippet(line)
+        if fragment.casefold() == title.casefold() or SECTION_LABEL.fullmatch(fragment):
+            continue
+        for sentence in SENTENCE_END.split(fragment):
+            if len(sentence) < 16 or BOILERPLATE.match(sentence) or EDUCATION_REQUIRED.search(sentence):
+                continue
+            excerpts.append(sentence)
+    details = [part for part in excerpts if ROLE_DETAIL.search(part)] if kind in ("event", "internship") else []
+    chosen = (details or excerpts)[:2]
+    return short_text(" ".join(part if part.endswith((".", "!", "?")) else part + "." for part in chosen), 220)
+
+
+def source_event_day(text, published):
+    match = EVENT_DAY.search(text)
+    if not match or not (published or match[4]):
+        return None
+    month = MONTHS.index(match[3].casefold()) + 1
+    baseline = published.astimezone(MOSCOW) if published else None
+    year = int(match[4]) if match[4] else baseline.year + int(baseline.month == 12 and month == 1)
+    try:
+        return datetime(year, month, int(match[2] or match[1]), 23, 59, 59, tzinfo=MOSCOW)
+    except ValueError:
+        return None
+
+
 def extracted_card(raw, now):
     if not valid_url(raw.source_url):
         return None
@@ -167,26 +243,44 @@ def extracted_card(raw, now):
     trusted = reviewed is not None and reviewed.status == "published"
     if reviewed and reviewed.kind in ("report", "cancelled"):
         return None
+    if re.search(r"^\s*(?:дайджест|подборка|список)\b", heading, re.I):
+        return None
+    if COURSE_OFFER.search(heading) and not re.search(KINDS["internship"], heading, re.I):
+        return None
     kind = (reviewed.type if reviewed else None) or next(
-        (kind for kind, pattern in KINDS.items() if re.search(pattern, contents)), None
-    )
+        (kind for text in (heading.casefold(), contents) for kind, pattern in KINDS.items()
+         if re.search(pattern, text)), None)
     if not trusted and (kind == "junior_job" or JOB_HEADING.search(heading)):
         role = vacancy_role(lines, heading)
-        if JOB_HEADING.search(heading) and not re.search(KINDS["internship"], role, re.I):
-            kind = "junior_job"
-    if not kind:
+        if JOB_HEADING.search(heading):
+            kind = "internship" if re.search(KINDS["internship"], role, re.I) else "junior_job"
+    if not kind or kind == "learning":
         return None
+    if (kind == "event" and not re.search(KINDS["event"], contents)
+            or kind == "internship" and COURSE_OFFER.search(contents)
+            and not re.search(KINDS["internship"], heading, re.I)
+            and not re.search(r"\b(?:открываем|набираем\s+на|приглашаем\s+на)\s+стажиров", contents)):
+        return None
+    nationwide = bool(REMOTE_NATIONWIDE.search(contents))
+    zones = RUSSIAN_TIMEZONES.findall(contents)
+    if zones and "3" not in zones and not nationwide and "ростов-на-дону" not in contents:
+        return None
+    topic_text = metadata.get("topic_text", contents).casefold()
     topics = (reviewed.topics if reviewed else []) or [
-        topic for topic, pattern in TOPICS.items() if re.search(pattern, contents)
+        topic for topic, pattern in TOPICS.items() if re.search(pattern, topic_text)
     ]
+    if topic_text == contents and "AI_DATA" not in topics and re.search(r"\b(?:по|для)\s+аналитик[аеуи]\b", contents):
+        topics.append("AI_DATA")
     if not topics:
         return None
-    if not trusted and not (INVITATION.search(contents) or OPEN_REGISTRATION.search(contents)
+    if not trusted and not (metadata.get("registration") == "announced" or INVITATION.search(contents) or OPEN_REGISTRATION.search(contents)
                             or kind == "junior_job" and JOB_HEADING.search(heading)):
         return None
 
     deadline = reviewed.deadline if trusted and reviewed.deadline else source_deadline(contents, published)
     event_end = utc(source_datetime(metadata.get("ends_at"))) or (reviewed.event_cutoff() if reviewed else None)
+    if not event_end and kind in ("event", "hackathon"):
+        event_end = source_event_day(contents, published)
     cutoffs = [value for value in (deadline, event_end, reviewed.review_by if trusted else None) if value]
     if any(value < now for value in cutoffs):
         return None
@@ -205,23 +299,17 @@ def extracted_card(raw, now):
             action = valid_url(links[0])
 
     source_title = vacancy_role(lines, heading) if kind == "junior_job" else heading
-    title = (metadata.get("title") or source_title)[:110]
-    description = []
-    for line in lines[1:]:
-        if kind == "junior_job" and line == source_title:
-            continue
-        for link in text_links(line):
-            line = line.replace(link, "")
-        line = line.strip()
-        if line and not (APPLY.search(line) and line.endswith(":")):
-            description.append(line)
-    summary = " ".join(description)[:340].strip()
-    if not summary and len(heading) > len(title):
-        summary = heading[len(title):].strip()
+    clean_title = clean_snippet(metadata.get("title") or source_title) or source_title
+    title = short_text(re.sub(r"^что\s*:\s*", "", clean_title, flags=re.I), 110)
+    summary = source_summary([line for line in lines[1:] if line != source_title], title, kind)
     base = reviewed or ReviewedOpportunity()
+    requirement = EDUCATION_REQUIRED.search(raw.raw_text)
     return base.model_copy(update={
         "title": base.title or title, "summary": base.summary or summary,
-        "kind": "open_call", "type": kind, "topics": topics, "deadline": deadline,
+        "kind": "open_call", "type": kind, "topics": topics, "deadline": deadline, "event_end": event_end,
+        "city": base.city or metadata.get("city"),
+        "format": metadata.get("format", "online" if nationwide else base.format),
+        "conditions": base.conditions or metadata.get("conditions") or (requirement[0] + "." if requirement else ""),
         "action_url": action, "instructions_in_source": True,
         "courses": sorted(set(base.courses) | set(course_rules(contents))),
     })

@@ -29,7 +29,7 @@ async def test_daily_demo_reactions_and_next_day(env, monkeypatch):
     assert result["status"] == "ready"
     assert result["demo"]
     assert {item["title"] for item in result["items"]} == {
-        "Разбор кейса по аналитике", "Интенсив по анализу данных", "Хакатон по ML",
+        "Разбор кейса по аналитике", "Стажировка по анализу данных", "Хакатон по ML",
     }
 
     item = result["items"][0]

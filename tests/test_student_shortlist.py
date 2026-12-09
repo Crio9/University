@@ -1,11 +1,14 @@
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import func, select
 
 from app.models import DailyShortlist, RawContent, Tag
-from app.services.student_sources import read_telegram
+from app.services.student_classifier import StudentLabel
+from app.services.student_opportunities import source_candidate
+from app.services.student_sources import dondevconf_record, hh_rss_records, read_telegram, telegram_record
 from app.services.telegram_source import TelegramFetchError, TelegramMessage
 from tests.test_ingest import env  # noqa: F401 - pytest fixture
 
@@ -50,7 +53,7 @@ async def test_desktop_export_produces_cards_without_saving_posts(env, monkeypat
         raise TelegramFetchError("No preview")
 
     monkeypatch.setattr("app.services.student_sources.fetch_channel_messages", no_preview)
-    sources = {"sources": [{"platform": "telegram", "username": "https://t.me/it_61job"}]}
+    sources = {"sources": [{"platform": "telegram", "username": "t.me/it_61job"}]}
     assert (await client.post(DAILY, json=sources)).status_code == 401
     assert (await client.post(DAILY, json=sources, headers=headers)).status_code == 202
     blocked = (await client.get(DAILY, headers=headers)).json()
@@ -63,8 +66,10 @@ async def test_desktop_export_produces_cards_without_saving_posts(env, monkeypat
         message(1, "Обсуждение по аналитике", from_id="user123"),
         message(2, "Итоги хакатона по AI", from_id="user123"),
         message(3, "Набираем на стажировку по аналитике только студентов первого курса."),
-        message(4, ["Приглашаем на семинар по AI. Регистрация открыта.\n",
+        message(4, ["Приглашаем на митап по AI. Регистрация открыта.\n",
                     {"type": "text_link", "text": "Подать заявку", "href": "https://example.org/form"}]),
+        message(5, "Приглашаем на семинар по AI. Регистрация открыта."),
+        message(6, "Аналитик данных | Онлайн-обучение\nПриглашаем на обучение. Потом можно попасть на стажировку."),
     ]})
     payload = sources | {"telegram_exports": {"@it_61job": export}}
     assert (await client.post(DAILY, json=payload, headers=headers)).status_code == 202
@@ -98,7 +103,7 @@ async def test_export_scans_past_noise_and_levels_filter_jobs_only(env):
     entries = [
         {"id": 1, "text": "#вакансия #backend\nSenior Backend Developer"},
         {"id": 2, "text": "Вакансия Junior Backend"},
-        {"id": 3, "text": "Приглашаем на Backend-семинар. Регистрация открыта."},
+        {"id": 3, "text": "Приглашаем на Backend-митап. Регистрация открыта."},
     ] + [{"id": index, "text": "Разговор о погоде"} for index in range(4, 240)]
     for entry in entries:
         entry.update(type="message", date_unixtime=str(int(now.timestamp())))
@@ -116,3 +121,57 @@ async def test_export_scans_past_noise_and_levels_filter_jobs_only(env):
     senior = (await client.get(DAILY, headers=headers)).json()
     assert {tuple(item["job_levels"]) for item in senior["items"]} == {("senior",), ()}
     assert (await client.put(route, headers=headers, json={"course": 2})).json()["profile"]["preferred_job_levels"] == ["senior"]
+
+
+def test_rostov_rss_uses_explicit_title_grade_and_separates_company_from_topic():
+    now = datetime(2026, 12, 9, tzinfo=timezone.utc)
+    rss = """<rss><channel>
+        <item><title>Разработчик PostgreSQL (Junior+ / Middle-)</title>
+        <link>https://hh.ru/vacancy/123</link><pubDate>2026-12-08T12:38:46+03:00</pubDate>
+        <description><![CDATA[<p>Вакансия компании: AI Lab</p><p>Регион: Ростов-на-Дону</p>
+        <p>Предполагаемый уровень месячного дохода: от 90 000 ₽</p>]]></description></item>
+        <item><title>Senior Backend</title><link>https://hh.ru/vacancy/456</link>
+        <pubDate>2026-12-08T12:38:46+03:00</pubDate>
+        <description><![CDATA[<p>Регион: Москва</p>]]></description></item>
+    </channel></rss>"""
+    record, = hh_rss_records(rss)
+    item = source_candidate(record, now)
+    assert item.job_levels == ("junior", "middle")
+    assert item.card.topics == ["BACKEND"]
+    assert item.card.summary == "Компания: AI Lab. Доход: от 90 000 ₽."
+    assert item.card.city == "Ростов-на-Дону"
+
+
+def test_dondevconf_uses_confirmed_event_date_and_expires():
+    html = """<meta property="og:title" content="DonDevConf Code">
+        <meta property="og:description" content="Митап с докладами о разработке.">
+        <h1>DonDevConf Code</h1><div>20 февраля 2027</div><div>Ростов-на-Дону</div>
+        <p>Актуальные доклады о современном фронтенде и бэкенде.</p>
+        <p>Ланч входит в стоимость билета.</p>"""
+    record = dondevconf_record(html)
+    event = source_candidate(record, datetime(2026, 12, 9, tzinfo=timezone.utc))
+    assert event.card.type == "event" and event.card.format == "onsite"
+    assert event.card.event_end.date().isoformat() == "2027-02-20"
+    assert event.card.conditions.startswith("Участие платное.")
+    assert source_candidate(record, event.card.event_end + timedelta(seconds=1)) is None
+
+
+def test_source_summary_omits_invitation_details_and_only_accepts_matching_explicit_timezone():
+    now = datetime(2026, 12, 9, tzinfo=timezone.utc)
+    text = ("Java | Стажировка\nВпереди — серверная разработка и разбор кода с наставником.\n"
+            "Нужно оконченное высшее образование.\nРегистрация до 20 декабря 2026\n"
+            "Подать заявку: https://example.org/form")
+    record = TelegramMessage("example_channel", 1, text + "\nРФ UTC+5", now)
+    assert source_candidate(telegram_record(record), now) is None
+    remote = TelegramMessage("example_channel", 2, text + "\nРФ: удалённо по всей стране.", now)
+    card = source_candidate(telegram_record(remote), now).card
+    assert card.summary == "Впереди — серверная разработка и разбор кода с наставником."
+    assert card.conditions == "Нужно оконченное высшее образование."
+    assert card.deadline.day == 20 and card.format == "online"
+
+
+def test_nvidia_topic_alias_is_canonicalized_but_unknown_codes_fail_validation():
+    label = {"index": 4, "kind": "opportunity", "type": "hackathon"}
+    assert StudentLabel.model_validate(label | {"topics": ["AI_DATA", "ML"]}).topics == ["AI_DATA"]
+    with pytest.raises(ValidationError):
+        StudentLabel.model_validate(label | {"topics": ["WEB3"]})
