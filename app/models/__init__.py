@@ -4,6 +4,7 @@ from app.models.daily_shortlist import DailyShortlist, ShortlistFeedback
 from app.models.post import Post, post_tags
 from app.models.profile import StaffProfile, StudentProfile, TeacherProfile
 from app.models.raw_content import RawContent, RawContentStatus
+from app.models.telegram_channel_post import TelegramChannelPost
 from app.models.saved_post import UserSavedPost
 from app.models.student_interest import student_interests
 from app.models.university import Faculty, StudyGroup, StudyProgram, University
@@ -30,6 +31,7 @@ __all__ = [
     "post_tags",
     "RawContent",
     "RawContentStatus",
+    "TelegramChannelPost",
     "UserSavedPost",
     "ScheduleEntry",
     "staff_schedule_groups",
