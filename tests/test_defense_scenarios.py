@@ -117,7 +117,7 @@ async def test_staff_report_and_recover_pending_import_without_fetching_history(
     async def timepad(limit, event_ids):
         raise httpx.ConnectTimeout("timeout")
 
-    monkeypatch.setattr(catalog_sync, "fetch_channel_messages", fetch)
+    monkeypatch.setattr(catalog_sync, "read_channel_messages", fetch)
     monkeypatch.setattr(catalog_sync, "fetch_timepad", timepad)
     monkeypatch.setattr(settings, "NVIDIA_API_KEY", "")
     for method, endpoint in (("POST", route), ("GET", status), ("POST", process)):

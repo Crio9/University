@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.schemas.raw_content import RawContentCreate
 from app.services.catalog_sources import CatalogSource, SOURCES
 from app.services.ingestion import refresh_catalog_snapshot, store_raw_content
-from app.services.telegram_source import TelegramFetchError, fetch_channel_messages
+from app.services.telegram_bot_source import read_channel_messages
+from app.services.telegram_source import TelegramFetchError
 from app.services.timepad_source import fetch_timepad
 
 
@@ -19,7 +20,7 @@ class InvalidSourceSelection(ValueError):
 async def fetch_records(source: CatalogSource, limit: int, timepad_event_ids: list[int] | None):
     if source.platform == "timepad":
         return await fetch_timepad(limit, timepad_event_ids)
-    messages = await fetch_channel_messages(source.id, limit)
+    messages = await read_channel_messages(source.id, limit)
     return [RawContentCreate(
         source_type="telegram", external_id=item.external_id, source_url=item.source_url,
         source_published_at=item.published_at, raw_text=item.text,

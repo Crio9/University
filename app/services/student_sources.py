@@ -15,7 +15,8 @@ from pydantic import BaseModel, field_validator, model_validator
 from app.core.config import settings
 from app.schemas.raw_content import RawContentCreate
 from app.services.publication import MONTHS, MOSCOW, source_datetime
-from app.services.telegram_source import TelegramFetchError, TelegramMessage, clean_channel, fetch_channel_messages
+from app.services.telegram_bot_source import read_channel_messages
+from app.services.telegram_source import TelegramFetchError, TelegramMessage, clean_channel
 
 LIMIT = 25
 RKSI_URL = "https://rksi.ru/umirhack2026"
@@ -131,10 +132,17 @@ async def read_telegram(username, export_text=None):
         messages = telegram_export(username, export_text)
     else:
         try:
-            messages = await fetch_channel_messages(username, limit=120, page_limit=6)
+            messages = await read_channel_messages(username, limit=120, page_limit=6)
         except TelegramFetchError as exc:
+            if settings.TELEGRAM_USE_BOT:
+                raise SourceUnavailable(str(exc)) from exc
             raise SourceUnavailable("Telegram не даёт публичную ленту этого источника. "
                                     "Загрузите JSON из Telegram Desktop или выберите публичный канал.") from exc
+        if settings.TELEGRAM_USE_BOT and not messages:
+            raise SourceUnavailable(
+                "Бот ещё не получил посты этого канала. Подключите канал к боту "
+                "или загрузите JSON из Telegram Desktop."
+            )
     return [telegram_record(message) for message in messages]
 
 

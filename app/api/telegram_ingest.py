@@ -1,4 +1,4 @@
-"""Import Telegram previews and staff-provided message snapshots."""
+"""Import Telegram channel posts and staff-provided snapshots."""
 import asyncio
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -10,7 +10,8 @@ from app.dependencies.auth import require_roles
 from app.models.user import User
 from app.models.raw_content import RawContent
 from app.schemas.telegram_ingest import TelegramImportRequest, TelegramSyncRequest, TelegramSyncResponse
-from app.services.telegram_source import TelegramFetchError, TelegramMessage, fetch_channel_messages
+from app.services.telegram_bot_source import read_channel_messages
+from app.services.telegram_source import TelegramFetchError, TelegramMessage
 from app.services.telegram_storage import store_telegram_messages
 from app.services.processing import get_processing_session_factory, process_raw_ids
 
@@ -64,13 +65,13 @@ async def sync_telegram(
     db: AsyncSession = Depends(get_db),
     session_factory=Depends(get_processing_session_factory),
 ) -> TelegramSyncResponse:
-    """Fetch up to 300 recent visible text posts from each public channel."""
+    """Load up to 300 recent text posts per channel from the configured Telegram source."""
     channels = data.channel_names
     limit = asyncio.Semaphore(3)
 
     async def fetch_one(channel: str) -> list[TelegramMessage]:
         async with limit:
-            return await fetch_channel_messages(channel, data.limit)
+            return await read_channel_messages(channel, data.limit)
 
     pages = await asyncio.gather(*(fetch_one(channel) for channel in channels), return_exceptions=True)
     messages, errors = [], {}
@@ -80,7 +81,7 @@ async def sync_telegram(
         elif isinstance(page, BaseException):
             raise page
         elif not page:
-            errors[channel] = "No public text messages returned"
+            errors[channel] = "No Telegram text posts available for this channel"
         else:
             messages.extend(page)
     if len(errors) == len(channels) and all(isinstance(page, TelegramFetchError) for page in pages):
