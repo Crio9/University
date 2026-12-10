@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,14 +20,6 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=60, gt=0)
 
     VK_ACCESS_TOKEN: str = ""
-
-    TELEGRAM_API_ID: int = Field(default=0, ge=0)
-    TELEGRAM_API_HASH: SecretStr = SecretStr("")
-    TELEGRAM_SESSION: SecretStr = SecretStr("")
-    TELEGRAM_USE_BOT: bool = False
-    TELEGRAM_BOT_TOKEN: SecretStr = SecretStr("")
-    TELEGRAM_BOT_CHANNELS: str = ""
-    TELEGRAM_BOT_FORWARDERS: str = ""
 
     NVIDIA_API_KEY: str = ""
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"

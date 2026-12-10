@@ -35,7 +35,7 @@ async def test_public_telegram_keeps_later_candidates_within_fetch_limit(monkeyp
             fetched.append(message)
         return fetched
 
-    monkeypatch.setattr("app.services.student_sources.read_channel_messages", fetch)
+    monkeypatch.setattr("app.services.student_sources.fetch_channel_messages", fetch)
     records = await read_telegram("example_channel")
     assert [record.external_id for record in records] == [
         "example_channel:5", "example_channel:4", "example_channel:3", "example_channel:2", "example_channel:1",
@@ -52,7 +52,7 @@ async def test_desktop_export_produces_cards_without_saving_posts(env, monkeypat
     async def no_preview(*args, **kwargs):
         raise TelegramFetchError("No preview")
 
-    monkeypatch.setattr("app.services.student_sources.read_channel_messages", no_preview)
+    monkeypatch.setattr("app.services.student_sources.fetch_channel_messages", no_preview)
     sources = {"sources": [{"platform": "telegram", "username": "t.me/it_61job"}]}
     assert (await client.post(DAILY, json=sources)).status_code == 401
     assert (await client.post(DAILY, json=sources, headers=headers)).status_code == 202

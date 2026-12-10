@@ -32,11 +32,14 @@ function Setup({ step, children }: { step: "sources" | "profile"; children: Reac
   </div>;
 }
 
-function SourcesForm({ saved, preset, demo, aiAvailable, busy, onStart }: {
-  saved: Source[]; preset: Daily["preset"]; demo: boolean; aiAvailable: boolean;
+function SourcesForm({ saved, preset, report, demo, aiAvailable, busy, onStart }: {
+  saved: Source[]; preset: Daily["preset"]; report: Daily["report"]; demo: boolean; aiAvailable: boolean;
   busy: boolean; onStart: (value: Collection) => void;
 }) {
   const active = preset ? [] : saved.filter(source => source.platform !== "vk");
+  const failedTelegram = new Set(report.flatMap(({ status, source }) =>
+    status === "error" && source?.platform === "telegram" ? [source.username] : []
+  ));
   const [custom, setCustom] = useState(active.length > 0);
   const [rows, setRows] = useState<SourceRow[]>(() => (
     (active.length ? active : [{ username: "" }]).map(({ username }, id) => ({ username, id }))
@@ -68,7 +71,7 @@ function SourcesForm({ saved, preset, demo, aiAvailable, busy, onStart }: {
       return;
     }
     if (sources.some(source => source.platform === "telegram" && /^https?:\/\//i.test(source.username)
-      && !/^https:\/\/(?:(?:[a-z0-9_]+\.)?t\.me|telegram\.me)(?:\/|$)/i.test(source.username))) {
+      && !/^https:\/\/(?:t\.me|telegram\.me)\//i.test(source.username))) {
       setError("Вставь ссылку Telegram. Подключённые сайты уже есть в «Дефолтике».");
       return;
     }
@@ -104,21 +107,22 @@ function SourcesForm({ saved, preset, demo, aiAvailable, busy, onStart }: {
         <label className="source-pack">
           <input type="radio" name="source-selection" checked={custom}
             onChange={() => { setCustom(true); setError(""); }} />
-          <span><strong>Свои источники</strong><small>@username или ссылка на публичную группу или канал Telegram.</small></span>
+          <span><strong>Свои источники</strong><small>Вставь ссылку или @username Telegram-канала. Для чата можно загрузить историю.</small></span>
         </label>
       </fieldset>
       {custom && <div className="stack source-custom">
         {rows.map(({ id, username, file }, index) => <div className="source-entry" key={id}>
           <div className="source-row">
             <label>Ссылка или @username {rows.length > 1 && index + 1}
-              <input value={username} placeholder="https://t.me/канал или @username" disabled={submitting}
+              <input value={username} autoCapitalize="none" spellCheck={false} placeholder="https://t.me/канал или @username" disabled={submitting}
                 onChange={event => change(id, { username: event.target.value })} maxLength={100} />
             </label>
             {rows.length > 1 && <button type="button" className="button remove-source" aria-label={`Удалить источник ${index + 1}`}
               disabled={submitting} onClick={() => setRows(current => current.filter(row => row.id !== id))}>×</button>}
           </div>
-          {!websiteSources.includes(username.trim().replace(/\/$/, "")) && <details className="export-options" open={file ? true : undefined}>
+          {!websiteSources.includes(username.trim().replace(/\/$/, "")) && <details className="export-options" open={file || failedTelegram.has(username) ? true : undefined}>
             <summary>Загрузить историю Telegram-чата</summary>
+            <p className="muted">Открой чат в Telegram Desktop → ⋮ → Экспорт истории чата. Выбери JSON и отключи медиа.</p>
             <label className="export-field">Файл Telegram Desktop (.json, до 1 МБ)
               <input type="file" accept=".json,application/json" disabled={submitting}
                 onChange={event => change(id, { file: event.target.files?.[0] })} />
@@ -261,8 +265,9 @@ function dateLabel(day: string) {
     .format(new Date(day + "T12:00:00Z"));
 }
 
-function Picks({ daily, profile, tags, busy, onEdit, onRetry }: {
-  daily: Daily; profile: Profile; tags: Tag[]; busy: boolean; onEdit: () => void; onRetry: () => void;
+function Picks({ daily, profile, tags, busy, onEdit, onRetry, onEditSources }: {
+  daily: Daily; profile: Profile; tags: Tag[]; busy: boolean;
+  onEdit: () => void; onRetry: () => void; onEditSources: () => void;
 }) {
   const failures = daily.report.filter(item => item.status === "error");
   const selectedTopics = tags.filter(tag => profile.interest_ids.includes(tag.id) && Object.hasOwn(topics, tag.code));
@@ -300,6 +305,8 @@ function Picks({ daily, profile, tags, busy, onEdit, onRetry }: {
     </ul>}
     <div className="picks-grid">{daily.items.map(item => <OpportunityCard key={item.id} item={item} />)}</div>
     <div className="page-actions">
+      {!daily.preset && failures.some(({ source }) => source.platform === "telegram") &&
+        <button className="button" disabled={busy} onClick={onEditSources}>Загрузить историю Telegram</button>}
       {(daily.status === "interrupted" || daily.classifier === "fallback" || failures.length > 0) && <button className="button" disabled={busy} onClick={onRetry}>Повторить сбор</button>}
     </div>
   </>;
@@ -410,11 +417,12 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
       {view === "loading" && !error && <p className="page-space" role="status">Загружаем настройки…</p>}
       {view === "loading" && error && <button className="button" onClick={() => window.location.reload()}>Повторить загрузку</button>}
       {view === "sources" && <SourcesForm saved={daily?.sources || []} preset={daily?.preset ?? null} demo={daily?.demo_available ?? false}
-        aiAvailable={daily?.ai_available ?? false} busy={busy} onStart={start} />}
+        report={daily?.report ?? []} aiAvailable={daily?.ai_available ?? false} busy={busy} onStart={start} />}
       {view === "profile" && <ProfileForm profile={profile} tags={tags} busy={busy} aiAvailable={daily?.ai_available ?? false}
         collecting={daily?.status === "collecting"} onSave={save} />}
       {view === "daily" && daily && <Picks daily={daily} profile={profile} tags={tags} busy={busy}
         onEdit={() => { setError(""); setView("profile"); }}
+        onEditSources={() => { setError(""); setView("sources"); }}
         onRetry={() => start(daily.demo ? {
           demo: true, retry: true, use_ai: daily.ai_available && daily.classifier === "fallback",
         } : daily.preset ? { preset: daily.preset, retry: true } : { sources: daily.sources, retry: true })} />}

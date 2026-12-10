@@ -1,4 +1,3 @@
-from contextlib import asynccontextmanager
 from pathlib import Path
 
 from alembic.config import Config
@@ -12,18 +11,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.api.router import api_router
 from app.core.config import settings
 from app.db.database import engine
-from app.services.telegram_history import telegram_history
 
-
-@asynccontextmanager
-async def lifespan(_app: FastAPI):
-    try:
-        yield
-    finally:
-        await telegram_history.close()
-
-
-app = FastAPI(title=settings.APP_NAME, debug=settings.DEBUG, lifespan=lifespan)
+app = FastAPI(title=settings.APP_NAME, debug=settings.DEBUG)
 
 app.include_router(api_router)
 

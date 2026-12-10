@@ -9,26 +9,25 @@ import asyncio
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from urllib.parse import urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
 
-_USERNAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}\Z")
-_POST_RE = re.compile(r"([A-Za-z][A-Za-z0-9_]{0,31})/([1-9][0-9]*)\Z")
+_USERNAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{4,31}\Z")
+_POST_RE = re.compile(r"([A-Za-z][A-Za-z0-9_]{4,31})/([1-9][0-9]*)\Z")
 MAX_SYNC_LIMIT = 300
 MAX_PAGES = 15
 
 
 class TelegramFetchError(RuntimeError):
-    """Could not read a Telegram source."""
+    """Could not read a public Telegram preview."""
 
 
 def clean_channel(value: str) -> str:
     """Accept @username or username only, never arbitrary URLs/paths."""
     name = value.strip().removeprefix("@")
     if not _USERNAME_RE.fullmatch(name):
-        raise ValueError("Укажите публичный @username группы или канала Telegram.")
+        raise ValueError("Expected a public Telegram username (5-32 letters/digits/_)")
     return name.lower()
 
 
@@ -48,31 +47,6 @@ class TelegramMessage:
     @property
     def source_url(self) -> str:
         return f"https://t.me/{self.channel}/{self.message_id}"
-
-
-def message_links(text: str, entities: list[dict]) -> tuple[str, ...]:
-    # Telegram counts offsets and lengths in UTF-16 code units.
-    encoded = text.encode("utf-16-le")
-    links = []
-    for entity in entities:
-        try:
-            if entity["type"] == "text_link":
-                link = entity["url"]
-            elif entity["type"] == "url":
-                start, length = entity["offset"], entity["length"]
-                if start < 0 or length <= 0 or 2 * (start + length) > len(encoded):
-                    continue
-                link = encoded[2 * start : 2 * (start + length)].decode("utf-16-le")
-                if "://" not in link and not link.startswith(("/", "mailto:")):
-                    link = "https://" + link
-            else:
-                continue
-            url = urlsplit(link)
-            if url.scheme in ("http", "https") and url.hostname and not url.username and len(link) <= 2048:
-                links.append(link)
-        except (KeyError, TypeError, ValueError, AttributeError):
-            continue
-    return tuple(dict.fromkeys(links))[:30]
 
 
 def parse_telegram_html(html: str, *, channel: str, limit: int = 20) -> list[TelegramMessage]:
