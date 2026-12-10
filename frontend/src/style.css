@@ -229,16 +229,12 @@ fieldset.source-options { display: grid; gap: .65rem; }
   background: var(--surface);
   box-shadow: 0 4px 14px #203f7c0a;
   overflow-wrap: anywhere;
-  animation: card-in .38s ease-out both;
-  transition: border-color .2s ease, box-shadow .2s ease, transform .2s ease;
+  transition: border-color .2s ease, box-shadow .2s ease;
 }
-.opportunity:nth-child(2) { animation-delay: .055s; }
-.opportunity:nth-child(3) { animation-delay: .11s; }
 @media (hover: hover) {
   .opportunity:hover, .opportunity:focus-within {
     border-color: #9eb8ec;
     box-shadow: 0 10px 24px #203f7c16;
-    transform: translateY(-2px);
   }
 }
 @keyframes card-in {
@@ -268,10 +264,11 @@ fieldset.source-options { display: grid; gap: .65rem; }
 .practical { display: flex; flex-wrap: wrap; gap: .2rem .75rem; font-size: .83rem; color: var(--muted); }
 .practical time { color: #234d97; font-weight: 620; }
 .card-condition { font-size: .85rem; color: #314d74; }
-.card-end { margin-top: auto; padding-top: .65rem; border-top: 1px solid var(--line); display: grid; gap: .5rem; }
-.card-end details { font-size: .84rem; color: #314d74; }
-.card-end summary { width: fit-content; cursor: pointer; }
-.card-end details p { margin-block: .35rem; }
+.card-facts { margin-top: auto; padding-top: .65rem; border-top: 1px solid var(--line); display: grid; align-content: start; gap: .5rem; }
+.card-links { display: grid; align-content: start; gap: .4rem; }
+.card-facts details { font-size: .84rem; color: #314d74; }
+.card-facts summary { width: fit-content; cursor: pointer; }
+.card-facts details p { margin-block: .35rem; }
 .card-cta { background: var(--primary); border-color: transparent; color: #fff; text-align: start; }
 .card-cta:hover:not(:disabled) { background: #1945a6; }
 .secondary-link { font-size: .8rem; color: #2855a3; width: fit-content; text-underline-offset: .15em; }
@@ -287,6 +284,25 @@ fieldset.source-options { display: grid; gap: .65rem; }
 
 @media (max-width: 950px) {
   .picks-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@supports (grid-template-rows: subgrid) {
+  @media (min-width: 661px) {
+    .opportunity {
+      display: grid;
+      grid-template-rows: subgrid;
+      grid-row: span 7;
+      row-gap: .6rem;
+      padding: clamp(1rem, 1.8vw, 1.45rem);
+    }
+    .opportunity-content { display: contents; }
+    .opportunity .card-tags { grid-row: 1; align-self: start; }
+    .opportunity h2 { grid-row: 2; align-self: start; }
+    .opportunity .description { grid-row: 3; }
+    .opportunity .why { grid-row: 4; align-self: start; }
+    .opportunity .card-facts { grid-row: 5; margin-top: 0; }
+    .opportunity .card-links { grid-row: 6; }
+    .opportunity .feedback { grid-row: 7; }
+  }
 }
 @media (max-width: 660px) {
   .container { width: calc(100% - 2rem); }

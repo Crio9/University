@@ -91,7 +91,8 @@ export interface Daily {
   demo_available: boolean;
   ai_available: boolean;
   telegram_ai_available: boolean;
-  classifier: "nvidia" | "nvidia_live" | "nvidia_telegram" | "rules" | "fallback" | null;
+  prepared_available: boolean;
+  classifier: "nvidia" | "nvidia_live" | "nvidia_telegram" | "prepared" | "rules" | "fallback" | null;
   demo: boolean;
   sources: Source[];
   preset: "default" | null;

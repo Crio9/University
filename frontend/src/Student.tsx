@@ -32,9 +32,9 @@ function Setup({ step, children }: { step: "sources" | "profile"; children: Reac
   </div>;
 }
 
-function SourcesForm({ saved, preset, report, demo, aiAvailable, telegramAI, busy, onStart }: {
+function SourcesForm({ saved, preset, report, demo, aiAvailable, telegramAI, prepared, busy, onStart }: {
   saved: Source[]; preset: Daily["preset"]; report: Daily["report"]; demo: boolean; aiAvailable: boolean;
-  telegramAI: boolean; busy: boolean; onStart: (value: Collection) => void;
+  telegramAI: boolean; prepared: boolean; busy: boolean; onStart: (value: Collection) => void;
 }) {
   const active = preset ? [] : saved.filter(source => source.platform !== "vk");
   const failedTelegram = new Set(report.flatMap(({ status, source }) =>
@@ -106,7 +106,8 @@ function SourcesForm({ saved, preset, report, demo, aiAvailable, telegramAI, bus
         <label className="source-pack">
           <input type="radio" name="source-selection" checked={!custom}
             onChange={() => { setCustom(false); setError(""); }} />
-          <span><strong>Дефолтик</strong><small>Вакансии hh.ru, стажировки ASTON и Центр-инвест IT, анонсы DonDevConf, RndTech.Events и хакатонов ДГТУ.</small></span>
+          <span><strong>{prepared ? "Готовый каталог" : "Дефолтик"}</strong>
+            <small>{prepared ? "Стажировки, вакансии и мероприятия уже собраны." : "Вакансии hh.ru, стажировки ASTON и Центр-инвест IT, анонсы DonDevConf, RndTech.Events и хакатонов ДГТУ."}</small></span>
         </label>
         <label className="source-pack">
           <input type="radio" name="source-selection" checked={custom}
@@ -140,7 +141,7 @@ function SourcesForm({ saved, preset, report, demo, aiAvailable, telegramAI, bus
         }}>+ Добавить источник</button>}
       </div>}
       {error && <p className="alert" role="alert">{error}</p>}
-      <button className="button primary wide" disabled={submitting}>{submitting ? "Запускаем сбор…" : "Собрать подборку"} <span aria-hidden="true">→</span></button>
+      <button className="button primary wide" disabled={submitting}>{submitting ? "Загрузка…" : prepared && !custom ? "Открыть подборку" : "Собрать подборку"} <span aria-hidden="true">→</span></button>
     </form>
     {demo && <div className="inline-buttons under-form">
       <button type="button" className="text-button" disabled={submitting} onClick={() => onStart({ demo: true })}>
@@ -274,7 +275,7 @@ function Picks({ daily, profile, tags, busy, onEdit, onRetry, onEditSources }: {
   daily: Daily; profile: Profile; tags: Tag[]; busy: boolean;
   onEdit: () => void; onRetry: () => void; onEditSources: () => void;
 }) {
-  const failures = daily.report.filter(item => item.status === "error");
+  const failures = daily.classifier === "prepared" ? [] : daily.report.filter(item => item.status === "error");
   const selectedTopics = tags.filter(tag => profile.interest_ids.includes(tag.id) && Object.hasOwn(topics, tag.code));
   const subtitle = {
     new: "Запускаем сбор публикаций…",
@@ -296,8 +297,6 @@ function Picks({ daily, profile, tags, busy, onEdit, onRetry, onEditSources }: {
       </div>
       {subtitle && <p className="muted" role="status">{subtitle}</p>}
       {daily.classifier === "nvidia" && <p className="eyebrow">Учебные посты классифицированы NVIDIA</p>}
-      {daily.classifier === "nvidia_telegram" && <p className="muted">NVIDIA определила типы и темы публикаций Telegram.</p>}
-      {daily.classifier === "nvidia_live" && <p className="muted">NVIDIA разобрала темы программы DonDevConf.</p>}
       {daily.classifier === "fallback" && <p className="alert" role="status">Для публикаций, которые NVIDIA не разобрала, сработали правила.</p>}
       <ul className="profile-summary" aria-label="Твои предпочтения">
         {profile.course && <li>{profile.course} курс</li>}
@@ -424,7 +423,7 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
       {view === "loading" && error && <button className="button" onClick={() => window.location.reload()}>Повторить загрузку</button>}
       {view === "sources" && <SourcesForm saved={daily?.sources || []} preset={daily?.preset ?? null} demo={daily?.demo_available ?? false}
         report={daily?.report ?? []} aiAvailable={daily?.ai_available ?? false} telegramAI={daily?.telegram_ai_available ?? false}
-        busy={busy} onStart={start} />}
+        prepared={daily?.prepared_available ?? false} busy={busy} onStart={start} />}
       {view === "profile" && <ProfileForm profile={profile} tags={tags} busy={busy} aiAvailable={daily?.ai_available ?? false}
         collecting={daily?.status === "collecting"} onSave={save} />}
       {view === "daily" && daily && <Picks daily={daily} profile={profile} tags={tags} busy={busy}

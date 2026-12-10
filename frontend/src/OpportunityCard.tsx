@@ -85,7 +85,6 @@ export function OpportunityCard({ item }: { item: Opportunity }) {
     return topic && topics[topic] ? [topic] : [];
   });
   const interests = interestCodes.map(topic => topics[topic]);
-  const inferred = interestCodes.filter(topic => item.nvidia_topics?.includes(topic)).map(topic => topics[topic]);
   const preferred = item.match_reasons.includes("Вы выбрали этот тип возможности");
   const shortConditions = item.conditions.length <= 85 ? item.conditions : "";
   const detailedConditions = shortConditions ? "" : item.conditions;
@@ -115,9 +114,8 @@ export function OpportunityCard({ item }: { item: Opportunity }) {
         <h3>Почему тебе подходит</h3>
         <p>{interests.length > 0 && <>Совпадает с твоими интересами <strong>{interests.join(", ")}</strong>.</>}
           {preferred && <>{interests.length > 0 && " "}Этот тип есть в твоих предпочтениях.</>}</p>
-        {inferred.length > 0 && <small>Темы из программы, которые определила NVIDIA — {inferred.join(", ")}.</small>}
       </div>}
-      <div className="card-end">
+      <div className="card-facts">
         <div className="practical">
           {place && <span>{place}</span>}
           {item.deadline ? <time dateTime={item.deadline}>{deadlineLabel(item.deadline)}</time>
@@ -134,13 +132,15 @@ export function OpportunityCard({ item }: { item: Opportunity }) {
           {item.programs.length > 0 && <p>Направления: {item.programs.join(", ")}</p>}
           {item.contact && <p>{item.contact}</p>}
         </details>}
+      </div>
+      <div className="card-links">
         {url && <a className="button card-cta wide" href={url} target="_blank" rel="noopener noreferrer" onClick={trackClick}>
           {primaryUrl ? "Перейти к участию" : "Открыть объявление"} <span aria-hidden="true">↗</span>
         </a>}
         {original && primaryUrl !== undefined && original !== primaryUrl && <a className="secondary-link"
           href={original} target="_blank" rel="noopener noreferrer" onClick={trackClick}>Первоисточник ↗</a>}
-        <CardFeedback item={item} />
       </div>
+      <CardFeedback item={item} />
     </div>
   </article>;
 }

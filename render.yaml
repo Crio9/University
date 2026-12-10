@@ -1,16 +1,18 @@
 services:
   - type: web
-    name: myuni-student-demo
+    name: myuni-prepared-demo
     runtime: docker
     plan: free
     region: frankfurt
-    branch: feature/myuni-defense-scenarios
+    branch: f/prepared-student-catalog
     dockerCommand: sh scripts/start-hosted.sh
-    healthCheckPath: /health
+    healthCheckPath: /ready
     envVars:
       - key: ENVIRONMENT
         value: production
       - key: STUDENT_DEMO
+        value: 'true'
+      - key: STUDENT_PREPARED_CATALOG
         value: 'true'
       - key: DEBUG
         value: 'false'
