@@ -13,13 +13,20 @@ class StudentLabel(BaseModel):
     kind: Literal["opportunity", "discussion", "report", "closed"]
     type: OpportunityType | None = None
     topics: list[OpportunityTopic] = Field(default_factory=list)
+    priority: int = Field(default=0, ge=0, le=3)
 
     @field_validator("topics", mode="before")
     @classmethod
     def normalize_ai_topics(cls, value):
+        if value is None:
+            return []
         if isinstance(value, list) and all(isinstance(topic, str) for topic in value):
             return list(dict.fromkeys("AI_DATA" if topic in ("AI", "ML", "LLM") else topic for topic in value))
         return value
+
+
+class StudentProposal(OpportunityFields):
+    priority: int
 
 
 class StudentLabels(BaseModel):
@@ -52,10 +59,14 @@ report для итогов; closed для завершённых и отменё
 type: internship, junior_job (вакансия любого уровня), hackathon, grant, event или null.
 topics: список только из кодов AI_DATA, BACKEND, FRONTEND, SECURITY, DEVOPS, RESEARCH.
 Для данных, AI, ML и LLM всегда используй общий код AI_DATA.
+Определяй технические темы по смыслу программы, задач, докладов и стека.
+Выбирай тип по основной цели поста. Упоминание стажировки в программе конференции не превращает конференцию в стажировку.
+Не помечай исходный анонс closed только по календарной дате: сервер сам проверит дату.
+Отмечай closed, если в тексте явно сказано, что набор закрыт или отменён.
 У opportunity укажи тип и все явно упомянутые технические темы.
 Пример ответа на «набираем на стажировку по аналитике», «Итоги хакатона»:
-{"items":[{"index":0,"kind":"opportunity","type":"internship","topics":["AI_DATA"]},
-{"index":1,"kind":"report","type":null,"topics":[]}]}
+{"items":[{"index":0,"kind":"opportunity","type":"internship","topics":["AI_DATA"],"priority":2},
+{"index":1,"kind":"report","type":null,"topics":[],"priority":0}]}
 """
 
 EVENT_TOPICS_PROMPT = """
@@ -100,7 +111,7 @@ async def classify_event_topics(published_topics: list[str]) -> list[Opportunity
 
 async def classify_student_batch(records):
     response = await NVIDIAAIProvider().complete_json(PROMPT, {
-        "posts": [{"index": index, "text": record.raw_text} for index, record in enumerate(records)]
+        "posts": [{"index": index, "text": record.raw_text[:3200]} for index, record in enumerate(records)]
     })
     labels = StudentLabels.model_validate(response).items
     by_index = {label.index: label for label in labels}
@@ -112,7 +123,9 @@ async def classify_student_batch(records):
         if label.kind == "opportunity":
             if label.type is None or not label.topics:
                 raise ValueError("Opportunity without type or technical topic")
-            proposals.append(OpportunityFields(kind="open_call", type=label.type, topics=label.topics))
+            proposals.append(StudentProposal(
+                kind="open_call", type=label.type, topics=label.topics, priority=label.priority,
+            ))
         else:
             proposals.append(None)
     return proposals

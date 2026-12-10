@@ -131,7 +131,7 @@ async def read_telegram(username, export_text=None):
         messages = telegram_export(username, export_text)
     else:
         try:
-            messages = await fetch_channel_messages(username, limit=120, page_limit=6)
+            messages = await fetch_channel_messages(username, limit=240, page_limit=12, time_budget=30)
         except TelegramFetchError as exc:
             raise SourceUnavailable("Telegram не даёт публичную ленту этого источника. "
                                     "Загрузите JSON из Telegram Desktop или выберите публичный канал.") from exc

@@ -200,3 +200,74 @@ async def test_staff_pending_queue_does_not_pick_student_collection(env):
         db.add_all([student_row, staff_row])
         await db.flush()
         assert await pending_raw_ids(db, 20) == [staff_row.id]
+
+
+@pytest.mark.asyncio
+async def test_live_telegram_ai_supplies_topics_before_keyword_filter(env, monkeypatch):
+    from app.api import daily_shortlist
+    from app.core.config import settings
+    from app.services.student_classifier import StudentProposal
+
+    monkeypatch.setattr(settings, "NVIDIA_API_KEY", "test")
+    monkeypatch.setattr(settings, "STUDENT_TELEGRAM_AI", True)
+    now = datetime.now(timezone.utc)
+    past, future = now - timedelta(days=2), now + timedelta(days=5)
+
+    def announcement(message_id, date):
+        return RawContentCreate(
+            source_type="telegram", external_id=f"example_chat:{message_id}",
+            source_url=f"https://t.me/example_chat/{message_id}", source_published_at=now,
+            raw_text=f"HackConf\nКогда: {date.day} {MONTHS[date.month - 1]} {date.year}"
+                     "\nДоклады про очереди, протоколы и проектирование сервисов.",
+            ingest_metadata={"channel": "example_chat"},
+        )
+
+    from app.services.publication import MONTHS
+
+    async def read(source, export_text):
+        return [announcement(1, future), announcement(2, past)]
+
+    batches = []
+
+    async def classify(posts):
+        batches.append([post.external_id for post in posts])
+        return [
+            StudentProposal(kind="open_call", type="event", topics=["BACKEND"], priority=3)
+            for _ in posts
+        ]
+
+    monkeypatch.setattr(daily_shortlist, "read_student_source", read)
+    monkeypatch.setattr(daily_shortlist, "classify_student_batch", classify)
+    client, headers = env["client"], env["student"]
+    async with env["Session"]() as db:
+        topic = await db.scalar(select(Tag.id).where(Tag.code == "BACKEND"))
+    await client.put("/api/v1/profile/student", headers=headers, json={"course": 3, "interest_ids": [topic]})
+    payload = {"sources": [{"platform": "telegram", "username": "example_chat"}]}
+    assert (await client.post(DAILY, headers=headers, json=payload)).status_code == 202
+    result = (await client.get(DAILY, headers=headers)).json()
+    assert result["classifier"] == "nvidia_telegram"
+    card, = result["items"]
+    assert card["source_url"] == "https://t.me/example_chat/1" and card["type"] == "event"
+    assert batches == [["example_chat:1", "example_chat:2"]]
+
+    exported = payload | {"telegram_exports": {"example_chat": '{"messages":[]}'}}
+    assert (await client.post(DAILY, headers=headers, json=exported)).status_code == 202
+    result = (await client.get(DAILY, headers=headers)).json()
+    assert result["classifier"] == "rules" and result["items"] == []
+    assert len(batches) == 1
+
+
+@pytest.mark.asyncio
+async def test_daily_accepts_8_mib_telegram_export(env):
+    from app.api.daily_shortlist import MAX_TELEGRAM_EXPORT_BYTES
+
+    channel = "example_chat"
+    text = '{"messages":[]}'
+    text += " " * (MAX_TELEGRAM_EXPORT_BYTES - len(text))
+    payload = {"sources": [{"platform": "telegram", "username": channel}],
+               "telegram_exports": {channel: text}}
+    assert (await env["client"].post(DAILY, headers=env["student"], json=payload)).status_code == 202
+
+    # The character count is still under the limit, but the UTF-8 bytes are not.
+    payload["telegram_exports"][channel] = "я" * (MAX_TELEGRAM_EXPORT_BYTES // 2 + 1)
+    assert (await env["client"].post(DAILY, headers=env["student"], json=payload)).status_code == 422

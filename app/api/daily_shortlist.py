@@ -34,6 +34,8 @@ from app.services.student_sources import (
 router = APIRouter(prefix="/student", tags=["student daily shortlist"])
 student = Depends(require_roles("student"))
 logger = logging.getLogger(__name__)
+MAX_TELEGRAM_EXPORT_BYTES = 8 * 1024 * 1024
+TELEGRAM_AI_BATCH_SIZE = 16
 COLLECTION_TTL = timedelta(minutes=2)
 DEFAULT_SOURCE_SELECTION = [source.model_dump() for source in DEFAULT_STUDENT_SOURCES]
 
@@ -44,7 +46,7 @@ class CollectionRequest(BaseModel):
     demo: bool = False
     retry: bool = False
     use_ai: bool = False
-    telegram_exports: dict[str, Annotated[str, Field(max_length=1_000_000)]] = Field(default_factory=dict, max_length=3)
+    telegram_exports: dict[str, Annotated[str, Field(max_length=MAX_TELEGRAM_EXPORT_BYTES)]] = Field(default_factory=dict, max_length=3)
 
     @model_validator(mode="after")
     def validate_sources(self):
@@ -56,6 +58,9 @@ class CollectionRequest(BaseModel):
             StudentSource(platform="telegram", username=name).username: contents
             for name, contents in self.telegram_exports.items()
         }
+        if any(len(contents.encode("utf-8")) > MAX_TELEGRAM_EXPORT_BYTES
+               for contents in self.telegram_exports.values()):
+            raise ValueError("Экспорт Telegram должен быть не больше 8 МБ.")
         if not self.telegram_exports.keys() <= telegram_names:
             raise ValueError("У файла экспорта должен быть выбранный Telegram-источник")
         if self.use_ai and not self.demo:
@@ -114,11 +119,47 @@ async def fetch_report(source, export_text):
     return {"source": source.model_dump(), "status": "error", "reason": reason}, []
 
 
-async def classify_live_candidates(records, now):
+async def classify_telegram_batches(records):
+    """Keep completed model batches when another batch fails or exceeds the shared deadline."""
+    proposals = {}
+    semaphore = asyncio.Semaphore(settings.AI_PROCESSING_CONCURRENCY)
+
+    async def classify(start):
+        async with semaphore:
+            batch = records[start:start + TELEGRAM_AI_BATCH_SIZE]
+            try:
+                labels = await classify_student_batch([record for _, record in batch])
+                proposals.update((index, label) for (index, _), label in zip(batch, labels, strict=True))
+            except Exception as exc:
+                logger.warning("Telegram batch classification failed: %s", type(exc).__name__)
+
+    try:
+        async with asyncio.timeout(60):
+            await asyncio.gather(*(classify(start) for start in range(0, len(records), TELEGRAM_AI_BATCH_SIZE)))
+    except TimeoutError:
+        logger.warning("Telegram classification exceeded its collection budget")
+    return proposals
+
+
+async def classify_live_candidates(records, now, exports=()):
+    eligible = [
+        (index, record) for index, record in enumerate(records)
+        if record.source_type == "telegram" and (record.ingest_metadata or {}).get("channel") not in exports
+    ] if settings.NVIDIA_API_KEY and settings.STUDENT_TELEGRAM_AI else []
+    eligible.sort(key=lambda pair: utc(pair[1].source_published_at) or datetime.min.replace(tzinfo=timezone.utc),
+                  reverse=True)
+    proposals = await classify_telegram_batches(eligible) if eligible else {}
+    telegram_classifier = ("nvidia_telegram" if len(proposals) == len(eligible) else "fallback") if eligible else None
     candidates = []
     classifier = "rules"
-    for record in records:
-        candidate = source_candidate(record, now)
+    for index, record in enumerate(records):
+        if index in proposals:
+            proposal = proposals[index]
+            candidate = source_candidate(record, now, proposal, model_classified=True) if proposal else None
+            if candidate is not None:
+                candidate = replace(candidate, ai_priority=proposal.priority)
+        else:
+            candidate = source_candidate(record, now)
         if candidate is None:
             continue
         # Only the official event adapter supplies public agenda labels for the hosted model.
@@ -137,7 +178,9 @@ async def classify_live_candidates(records, now):
                     logger.warning("Student event classification failed: %s", type(exc).__name__)
                     classifier = "fallback"
         candidates.append(candidate)
-    return candidates, classifier
+    if "fallback" in (classifier, telegram_classifier):
+        return candidates, "fallback"
+    return candidates, telegram_classifier or classifier
 
 
 async def collect_daily(user_id, day, token, body, origin, sessions):
@@ -153,7 +196,7 @@ async def collect_daily(user_id, day, token, body, origin, sessions):
         records = [record for _, batch in results for record in batch]
 
     if not body.demo:
-        candidates, classifier = await classify_live_candidates(records, now)
+        candidates, classifier = await classify_live_candidates(records, now, body.telegram_exports)
     elif body.use_ai:
         try:
             async with asyncio.timeout(25):
