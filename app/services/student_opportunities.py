@@ -263,7 +263,7 @@ def extracted_card(raw, now, *, model_classified=False):
         return None
     nationwide = bool(REMOTE_NATIONWIDE.search(contents))
     zones = RUSSIAN_TIMEZONES.findall(contents)
-    if zones and "3" not in zones and not nationwide and "ростов-на-дону" not in contents:
+    if not model_classified and zones and "3" not in zones and not nationwide and "ростов-на-дону" not in contents:
         return None
     topic_text = metadata.get("topic_text", contents).casefold()
     topics = (reviewed.topics if reviewed else []) or [

@@ -90,6 +90,7 @@ export interface Daily {
   status: "new" | "collecting" | "interrupted" | "error" | "profile_needed" | "ready";
   demo_available: boolean;
   ai_available: boolean;
+  telegram_ai_available: boolean;
   classifier: "nvidia" | "nvidia_live" | "nvidia_telegram" | "rules" | "fallback" | null;
   demo: boolean;
   sources: Source[];

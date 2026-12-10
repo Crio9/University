@@ -224,20 +224,21 @@ async def test_live_telegram_ai_supplies_topics_before_keyword_filter(env, monke
 
     from app.services.publication import MONTHS
 
+    from app.services.student_sources import read_telegram
+
     async def read(source, export_text):
+        if export_text is not None:
+            return await read_telegram(source.username, export_text)
         return [announcement(1, future), announcement(2, past)]
 
     batches = []
 
     async def classify(posts):
         batches.append([post.external_id for post in posts])
-        return [
-            StudentProposal(kind="open_call", type="event", topics=["BACKEND"], priority=3)
-            for _ in posts
-        ]
+        return {0: StudentProposal(kind="open_call", type="event", topics=["BACKEND"], priority=3)}
 
     monkeypatch.setattr(daily_shortlist, "read_student_source", read)
-    monkeypatch.setattr(daily_shortlist, "classify_student_batch", classify)
+    monkeypatch.setattr(daily_shortlist, "classify_telegram_batch", classify)
     client, headers = env["client"], env["student"]
     async with env["Session"]() as db:
         topic = await db.scalar(select(Tag.id).where(Tag.code == "BACKEND"))
@@ -248,13 +249,20 @@ async def test_live_telegram_ai_supplies_topics_before_keyword_filter(env, monke
     assert result["classifier"] == "nvidia_telegram"
     card, = result["items"]
     assert card["source_url"] == "https://t.me/example_chat/1" and card["type"] == "event"
-    assert batches == [["example_chat:1", "example_chat:2"]]
+    assert batches == [["example_chat:1", "example_chat:2"], ["example_chat:2"]]
 
-    exported = payload | {"telegram_exports": {"example_chat": '{"messages":[]}'}}
+    import json
+
+    export = json.dumps({"messages": [{
+        "id": 3, "type": "message", "date_unixtime": str(int(now.timestamp())),
+        "text": announcement(3, future).raw_text,
+    }]})
+    exported = payload | {"telegram_exports": {"example_chat": export}}
     assert (await client.post(DAILY, headers=headers, json=exported)).status_code == 202
     result = (await client.get(DAILY, headers=headers)).json()
-    assert result["classifier"] == "rules" and result["items"] == []
-    assert len(batches) == 1
+    assert result["classifier"] == "nvidia_telegram" and result["telegram_ai_available"]
+    assert [card["source_url"] for card in result["items"]] == ["https://t.me/example_chat/3"]
+    assert batches[-1] == ["example_chat:3"]
 
 
 @pytest.mark.asyncio

@@ -32,9 +32,9 @@ function Setup({ step, children }: { step: "sources" | "profile"; children: Reac
   </div>;
 }
 
-function SourcesForm({ saved, preset, report, demo, aiAvailable, busy, onStart }: {
+function SourcesForm({ saved, preset, report, demo, aiAvailable, telegramAI, busy, onStart }: {
   saved: Source[]; preset: Daily["preset"]; report: Daily["report"]; demo: boolean; aiAvailable: boolean;
-  busy: boolean; onStart: (value: Collection) => void;
+  telegramAI: boolean; busy: boolean; onStart: (value: Collection) => void;
 }) {
   const active = preset ? [] : saved.filter(source => source.platform !== "vk");
   const failedTelegram = new Set(report.flatMap(({ status, source }) =>
@@ -127,6 +127,7 @@ function SourcesForm({ saved, preset, report, demo, aiAvailable, busy, onStart }
           {!websiteSources.includes(username.trim().replace(/\/$/, "")) && <details className="export-options" open={file || failedTelegram.has(username) ? true : undefined}>
             <summary>Загрузить историю Telegram-чата</summary>
             <p className="muted">Открой чат в Telegram Desktop → ⋮ → Экспорт истории чата. Выбери JSON и отключи медиа.</p>
+            {telegramAI && <p className="muted">Текст сообщений из файла будет отправлен в NVIDIA для разбора.</p>}
             <label className="export-field">Файл Telegram Desktop (.json, до 8 МБ)
               <input type="file" accept=".json,application/json" disabled={submitting}
                 onChange={event => change(id, { file: event.target.files?.[0] })} />
@@ -422,7 +423,8 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
       {view === "loading" && !error && <p className="page-space" role="status">Загружаем настройки…</p>}
       {view === "loading" && error && <button className="button" onClick={() => window.location.reload()}>Повторить загрузку</button>}
       {view === "sources" && <SourcesForm saved={daily?.sources || []} preset={daily?.preset ?? null} demo={daily?.demo_available ?? false}
-        report={daily?.report ?? []} aiAvailable={daily?.ai_available ?? false} busy={busy} onStart={start} />}
+        report={daily?.report ?? []} aiAvailable={daily?.ai_available ?? false} telegramAI={daily?.telegram_ai_available ?? false}
+        busy={busy} onStart={start} />}
       {view === "profile" && <ProfileForm profile={profile} tags={tags} busy={busy} aiAvailable={daily?.ai_available ?? false}
         collecting={daily?.status === "collecting"} onSave={save} />}
       {view === "daily" && daily && <Picks daily={daily} profile={profile} tags={tags} busy={busy}

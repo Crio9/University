@@ -23,7 +23,7 @@ from app.services.profiles import opportunity_profile_complete
 from app.services.publication import MOSCOW
 from app.services.shortlist_demo import EXAMPLES, demo_records
 from app.services.student_classifier import (
-    InterestSuggestions, classify_event_topics, classify_student_batch, suggest_student_interests,
+    InterestSuggestions, classify_event_topics, classify_student_batch, classify_telegram_batch, suggest_student_interests,
 )
 from app.services.student_feed_cache import FeedBatch, get_batch, save_batch
 from app.services.student_opportunities import pick_students_cards, source_candidate, utc
@@ -35,8 +35,8 @@ router = APIRouter(prefix="/student", tags=["student daily shortlist"])
 student = Depends(require_roles("student"))
 logger = logging.getLogger(__name__)
 MAX_TELEGRAM_EXPORT_BYTES = 8 * 1024 * 1024
-TELEGRAM_AI_BATCH_SIZE = 16
-COLLECTION_TTL = timedelta(minutes=2)
+TELEGRAM_AI_BATCH_SIZE = 8
+COLLECTION_TTL = timedelta(minutes=3)
 DEFAULT_SOURCE_SELECTION = [source.model_dump() for source in DEFAULT_STUDENT_SOURCES]
 
 
@@ -122,29 +122,36 @@ async def fetch_report(source, export_text):
 async def classify_telegram_batches(records):
     """Keep completed model batches when another batch fails or exceeds the shared deadline."""
     proposals = {}
-    semaphore = asyncio.Semaphore(settings.AI_PROCESSING_CONCURRENCY)
+    starts = range(0, len(records), TELEGRAM_AI_BATCH_SIZE)
+    offsets = iter(starts)
+    workers = min(settings.AI_PROCESSING_CONCURRENCY, len(starts))
 
-    async def classify(start):
-        async with semaphore:
+    async def classify():
+        for start in offsets:
             batch = records[start:start + TELEGRAM_AI_BATCH_SIZE]
-            try:
-                labels = await classify_student_batch([record for _, record in batch])
-                proposals.update((index, label) for (index, _), label in zip(batch, labels, strict=True))
-            except Exception as exc:
-                logger.warning("Telegram batch classification failed: %s", type(exc).__name__)
+            for _ in range(2):
+                try:
+                    labels = await classify_telegram_batch([record for _, record in batch])
+                except Exception as exc:
+                    logger.warning("Telegram batch classification failed: %s", type(exc).__name__)
+                    continue
+                proposals.update((batch[offset][0], label) for offset, label in labels.items())
+                batch = [entry for offset, entry in enumerate(batch) if offset not in labels]
+                if not batch:
+                    break
 
     try:
-        async with asyncio.timeout(60):
-            await asyncio.gather(*(classify(start) for start in range(0, len(records), TELEGRAM_AI_BATCH_SIZE)))
+        async with asyncio.timeout(120):
+            await asyncio.gather(*(classify() for _ in range(workers)))
     except TimeoutError:
         logger.warning("Telegram classification exceeded its collection budget")
     return proposals
 
 
-async def classify_live_candidates(records, now, exports=()):
+async def classify_live_candidates(records, now):
     eligible = [
         (index, record) for index, record in enumerate(records)
-        if record.source_type == "telegram" and (record.ingest_metadata or {}).get("channel") not in exports
+        if record.source_type == "telegram"
     ] if settings.NVIDIA_API_KEY and settings.STUDENT_TELEGRAM_AI else []
     eligible.sort(key=lambda pair: utc(pair[1].source_published_at) or datetime.min.replace(tzinfo=timezone.utc),
                   reverse=True)
@@ -196,7 +203,7 @@ async def collect_daily(user_id, day, token, body, origin, sessions):
         records = [record for _, batch in results for record in batch]
 
     if not body.demo:
-        candidates, classifier = await classify_live_candidates(records, now, body.telegram_exports)
+        candidates, classifier = await classify_live_candidates(records, now)
     elif body.use_ai:
         try:
             async with asyncio.timeout(25):
@@ -283,6 +290,7 @@ async def daily(user=student, db: AsyncSession = Depends(get_db)):
     result = {
         "day": day, "status": "new", "demo_available": settings.STUDENT_DEMO,
         "ai_available": bool(settings.NVIDIA_API_KEY), "classifier": None,
+        "telegram_ai_available": bool(settings.NVIDIA_API_KEY and settings.STUDENT_TELEGRAM_AI),
         "demo": saved.demo if saved else False, "sources": sources,
         "preset": "default" if sources == DEFAULT_SOURCE_SELECTION else None,
         "profile_complete": complete, "report": [], "items": [],
