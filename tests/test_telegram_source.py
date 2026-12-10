@@ -85,3 +85,28 @@ async def test_fetch_refuses_redirect(monkeypatch):
     monkeypatch.setattr(telegram_source.httpx, "AsyncClient", FakeClient)
     with pytest.raises(TelegramFetchError, match="redirected"):
         await telegram_source.fetch_channel_messages("dstu_live")
+
+
+@pytest.mark.asyncio
+async def test_fetch_keeps_first_page_if_later_page_times_out(monkeypatch):
+    from app.services import telegram_source
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, **kwargs):
+            if "params" in kwargs:
+                raise telegram_source.httpx.ReadTimeout("second page timed out")
+            request = telegram_source.httpx.Request("GET", url)
+            return telegram_source.httpx.Response(200, text=HTML, request=request)
+
+    monkeypatch.setattr(telegram_source.httpx, "AsyncClient", FakeClient)
+    posts = await telegram_source.fetch_channel_messages("dstu_live", limit=3, time_budget=5)
+    assert [item.message_id for item in posts] == [100, 101]

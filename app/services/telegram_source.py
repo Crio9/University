@@ -91,10 +91,12 @@ def parse_telegram_html(html: str, *, channel: str, limit: int = 20) -> list[Tel
 async def fetch_channel_messages(
     channel: str, limit: int = 20, *,
     page_limit: int = MAX_PAGES,
+    time_budget: float | None = None,
 ) -> list[TelegramMessage]:
     """Request several historical preview pages with bounded network traffic.
 
     Stops if older pages do not advance, are blocked, or have no text posts.
+    Keeps the posts from completed pages if a later request fails.
     Preview pages without message markup on the first page are errors.
     """
     username = clean_channel(channel)
@@ -103,7 +105,7 @@ async def fetch_channel_messages(
     messages: dict[int, TelegramMessage] = {}
     oldest_id: int | None = None
     try:
-        async with httpx.AsyncClient(
+        async with asyncio.timeout(time_budget), httpx.AsyncClient(
             follow_redirects=False, timeout=httpx.Timeout(15.0, connect=5.0)
         ) as client:
             for page_number in range(page_limit):
@@ -134,8 +136,11 @@ async def fetch_channel_messages(
                 if oldest_id is not None and min_seen >= oldest_id:
                     break  # server ignored ?before= or returned same page
                 oldest_id = min_seen
-    except (httpx.RequestError, httpx.HTTPStatusError) as exc:
-        raise TelegramFetchError(f"Could not fetch public preview for @{username}: {exc}") from exc
+    except (TimeoutError, httpx.HTTPError, TelegramFetchError) as exc:
+        if not messages:
+            if isinstance(exc, TelegramFetchError):
+                raise
+            raise TelegramFetchError(f"Could not fetch public preview for @{username}: {exc}") from exc
 
     # Prefer most recent text entries when more are returned than requested.
     return sorted(messages.values(), key=lambda item: item.message_id)[-limit:]

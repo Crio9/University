@@ -21,9 +21,9 @@ async def test_public_telegram_keeps_later_candidates_within_fetch_limit(monkeyp
     fetched = []
     now = datetime.now(timezone.utc)
 
-    async def fetch(username, limit, *, page_limit):
+    async def fetch(username, limit, *, page_limit, time_budget):
         assert username == "example_channel"
-        assert limit == 120 and page_limit == 6
+        assert limit == 240 and page_limit == 12 and time_budget == 30
         batches = [
             TelegramMessage(username, 5, "Разговор о погоде", now),
             TelegramMessage(username, 4, "Вакансия Junior Backend", now),
