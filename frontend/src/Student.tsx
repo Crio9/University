@@ -5,7 +5,7 @@ import type { Collection, Daily, InterestSuggestions, JobLevel, OpportunityType,
 import { OpportunityCard } from "./OpportunityCard";
 import { Header } from "./Header";
 
-const maxExportBytes = 1_000_000;
+const maxExportBytes = 8 * 1024 * 1024;
 const rostovJobs = "https://hh.ru/search/vacancy/rss?area=76";
 const donDevConf = "https://ddconf.ru/dondevconf-code";
 const websiteSources = [rostovJobs, donDevConf, "https://rksi.ru/umirhack2026"];
@@ -75,8 +75,12 @@ function SourcesForm({ saved, preset, report, demo, aiAvailable, busy, onStart }
       setError("Вставь ссылку Telegram. Подключённые сайты уже есть в «Дефолтике».");
       return;
     }
-    if (entries.some(({ source, file }) => file && (!source.username || source.platform !== "telegram" || file.size > maxExportBytes))) {
-      setError("Для экспорта до 1 МБ укажи Telegram-чат.");
+    if (entries.some(({ file }) => file && file.size > maxExportBytes)) {
+      setError("Размер одного экспорта Telegram должен быть не больше 8 МБ.");
+      return;
+    }
+    if (entries.some(({ source, file }) => file && (!source.username || source.platform !== "telegram"))) {
+      setError("Укажи Telegram-источник для файла экспорта.");
       return;
     }
     setReading(true);
@@ -123,7 +127,7 @@ function SourcesForm({ saved, preset, report, demo, aiAvailable, busy, onStart }
           {!websiteSources.includes(username.trim().replace(/\/$/, "")) && <details className="export-options" open={file || failedTelegram.has(username) ? true : undefined}>
             <summary>Загрузить историю Telegram-чата</summary>
             <p className="muted">Открой чат в Telegram Desktop → ⋮ → Экспорт истории чата. Выбери JSON и отключи медиа.</p>
-            <label className="export-field">Файл Telegram Desktop (.json, до 1 МБ)
+            <label className="export-field">Файл Telegram Desktop (.json, до 8 МБ)
               <input type="file" accept=".json,application/json" disabled={submitting}
                 onChange={event => change(id, { file: event.target.files?.[0] })} />
             </label>
@@ -291,8 +295,9 @@ function Picks({ daily, profile, tags, busy, onEdit, onRetry, onEditSources }: {
       </div>
       {subtitle && <p className="muted" role="status">{subtitle}</p>}
       {daily.classifier === "nvidia" && <p className="eyebrow">Учебные посты классифицированы NVIDIA</p>}
+      {daily.classifier === "nvidia_telegram" && <p className="muted">NVIDIA определила типы и темы публикаций Telegram.</p>}
       {daily.classifier === "nvidia_live" && <p className="muted">NVIDIA разобрала темы программы DonDevConf.</p>}
-      {daily.classifier === "fallback" && <p className="alert" role="status">NVIDIA не завершил проверку. Ниже результат правил.</p>}
+      {daily.classifier === "fallback" && <p className="alert" role="status">Для публикаций, которые NVIDIA не разобрала, сработали правила.</p>}
       <ul className="profile-summary" aria-label="Твои предпочтения">
         {profile.course && <li>{profile.course} курс</li>}
         {selectedTopics.map(tag => <li key={tag.id}>{topics[tag.code]}</li>)}

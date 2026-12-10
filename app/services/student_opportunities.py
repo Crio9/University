@@ -218,7 +218,7 @@ def source_event_day(text, published):
         return None
 
 
-def extracted_card(raw, now):
+def extracted_card(raw, now, *, model_classified=False):
     if not valid_url(raw.source_url):
         return None
     try:
@@ -235,7 +235,7 @@ def extracted_card(raw, now):
     heading = lines[0] if lines else ""
     metadata = raw.ingest_metadata or {}
     published = utc(raw.source_published_at)
-    if CLOSED.search(contents) or metadata.get("registration") in ("closed", "cancelled", "not_started"):
+    if (not model_classified and CLOSED.search(contents)) or metadata.get("registration") in ("closed", "cancelled", "not_started"):
         return None
 
     # Reuse an existing classification when possible. A draft can enter the
@@ -243,20 +243,20 @@ def extracted_card(raw, now):
     trusted = reviewed is not None and reviewed.status == "published"
     if reviewed and reviewed.kind in ("report", "cancelled"):
         return None
-    if re.search(r"^\s*(?:дайджест|подборка|список)\b", heading, re.I):
+    if not model_classified and re.search(r"^\s*(?:дайджест|подборка|список)\b", heading, re.I):
         return None
-    if COURSE_OFFER.search(heading) and not re.search(KINDS["internship"], heading, re.I):
+    if (not model_classified and COURSE_OFFER.search(heading)
+            and not re.search(KINDS["internship"], heading, re.I)):
         return None
     kind = (reviewed.type if reviewed else None) or next(
         (kind for text in (heading.casefold(), contents) for kind, pattern in KINDS.items()
          if re.search(pattern, text)), None)
-    if not trusted and (kind == "junior_job" or JOB_HEADING.search(heading)):
+    if not trusted and not model_classified and JOB_HEADING.search(heading):
         role = vacancy_role(lines, heading)
-        if JOB_HEADING.search(heading):
-            kind = "internship" if re.search(KINDS["internship"], role, re.I) else "junior_job"
+        kind = "internship" if re.search(KINDS["internship"], role, re.I) else "junior_job"
     if not kind or kind == "learning":
         return None
-    if (kind == "event" and not re.search(KINDS["event"], contents)
+    if not model_classified and (kind == "event" and not re.search(KINDS["event"], contents)
             or kind == "internship" and COURSE_OFFER.search(contents)
             and not re.search(KINDS["internship"], heading, re.I)
             and not re.search(r"\b(?:открываем|набираем\s+на|приглашаем\s+на)\s+стажиров", contents)):
@@ -269,11 +269,11 @@ def extracted_card(raw, now):
     topics = (reviewed.topics if reviewed else []) or [
         topic for topic, pattern in TOPICS.items() if re.search(pattern, topic_text)
     ]
-    if topic_text == contents and "AI_DATA" not in topics and re.search(r"\b(?:по|для)\s+аналитик[аеуи]\b", contents):
+    if not model_classified and topic_text == contents and "AI_DATA" not in topics and re.search(r"\b(?:по|для)\s+аналитик[аеуи]\b", contents):
         topics.append("AI_DATA")
     if not topics:
         return None
-    if not trusted and not (metadata.get("registration") == "announced" or INVITATION.search(contents) or OPEN_REGISTRATION.search(contents)
+    if not trusted and not model_classified and not (metadata.get("registration") == "announced" or INVITATION.search(contents) or OPEN_REGISTRATION.search(contents)
                             or kind == "junior_job" and JOB_HEADING.search(heading)):
         return None
 
@@ -349,13 +349,14 @@ class StudentOpportunity:
     event_key: str | None
     job_levels: tuple[JobLevel, ...]
     nvidia_topics: tuple[OpportunityTopic, ...] = ()
+    ai_priority: int = 0
 
 
-def source_candidate(record, now, proposal: OpportunityFields | None = None):
+def source_candidate(record, now, proposal: OpportunityFields | None = None, *, model_classified=False):
     raw = RawContent(**record.model_dump())
     if proposal is not None:
-        raw.opportunity_review = proposal.model_dump(mode="json")
-    card = extracted_card(raw, now)
+        raw.opportunity_review = proposal.model_dump(mode="json", include=set(OpportunityFields.model_fields))
+    card = extracted_card(raw, now, model_classified=model_classified)
     if card is None:
         return None
     published = utc(raw.source_published_at)
@@ -384,7 +385,7 @@ def pick_students_cards(candidates, profile, topics, excluded, now):
         score, reasons = matched
         deadline = card.deadline.timestamp() if card.deadline else float("inf")
         published = candidate.published_at.timestamp() if candidate.published_at else 0
-        rank = (-score, deadline, -published, candidate.id)
+        rank = (-score, -candidate.ai_priority, deadline, -published, candidate.id)
         item = card.model_dump(mode="json") | {
             "id": candidate.id, "source_url": candidate.source_url,
             "source_published_at": candidate.published_at, "match_reasons": reasons,
