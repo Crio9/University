@@ -7,3 +7,8 @@ from app.core.config import settings
 def disable_live_ai(monkeypatch):
     # Tests must never spend a real key inherited from the developer's environment.
     monkeypatch.setattr(settings, "NVIDIA_API_KEY", "")
+
+
+@pytest.fixture(autouse=True)
+def use_legacy_telegram_by_default(monkeypatch):
+    monkeypatch.setattr(settings, "TELEGRAM_USE_BOT", False)

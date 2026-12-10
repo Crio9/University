@@ -13,7 +13,7 @@ async def test_sync_saves_pending_and_deduplicates(env, monkeypatch):
         assert channel == "dstu_live"
         return [TelegramMessage("dstu_live", 24, "Стажировка")]
 
-    monkeypatch.setattr("app.api.telegram_ingest.fetch_channel_messages", fake_fetch)
+    monkeypatch.setattr("app.api.telegram_ingest.read_channel_messages", fake_fetch)
     path = "/api/v1/ingest/sync"
     payload = {"channel": "@DSTU_LIVE"}
     client = env["client"]
@@ -41,7 +41,7 @@ async def test_multiple_channels_one_sync(env, monkeypatch):
     async def fake_fetch(channel, limit):
         return [TelegramMessage(channel, 42, f"Post from {channel}")]
 
-    monkeypatch.setattr("app.api.telegram_ingest.fetch_channel_messages", fake_fetch)
+    monkeypatch.setattr("app.api.telegram_ingest.read_channel_messages", fake_fetch)
     response = await env["client"].post(
         "/api/v1/ingest/sync",
         headers=env["staff"],
@@ -88,7 +88,7 @@ async def test_unavailable_telegram_is_reported_as_502(env, monkeypatch):
     async def failed_fetch(channel, limit):
         raise TelegramFetchError("Preview unavailable")
 
-    monkeypatch.setattr("app.api.telegram_ingest.fetch_channel_messages", failed_fetch)
+    monkeypatch.setattr("app.api.telegram_ingest.read_channel_messages", failed_fetch)
     response = await env["client"].post(
         "/api/v1/ingest/sync",
         headers=env["staff"],
