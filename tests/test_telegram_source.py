@@ -44,7 +44,7 @@ def test_parse_text_dates_and_limit():
 
 @pytest.mark.parametrize("value", [
     "http://127.0.0.1/", "https://t.me/s/dstu_live", "../../local",
-    "dstu_live?before=1", "a", "@@dstu_live",
+    "dstu_live?before=1", "12345", "@@dstu_live",
 ])
 def test_reject_unsafe_channel(value):
     with pytest.raises(ValueError):

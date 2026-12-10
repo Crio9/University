@@ -3,14 +3,13 @@
 import asyncio
 import logging
 from datetime import datetime, timezone
-from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.services.telegram_bot_source import BotPost, store_bot_posts
-from app.services.telegram_source import TelegramMessage, clean_channel
+from app.services.telegram_source import TelegramMessage, clean_channel, message_links
 
 logger = logging.getLogger(__name__)
 POLL_TIMEOUT = 30
@@ -21,31 +20,6 @@ class TelegramPollError(Exception):
     def __init__(self, reason: str, retry_after: int = 0):
         super().__init__(reason)
         self.retry_after = retry_after
-
-
-def message_links(text: str, entities: list[dict]) -> tuple[str, ...]:
-    # Telegram counts offsets and lengths in UTF-16 code units.
-    encoded = text.encode("utf-16-le")
-    links = []
-    for entity in entities:
-        try:
-            if entity["type"] == "text_link":
-                link = entity["url"]
-            elif entity["type"] == "url":
-                start, length = entity["offset"], entity["length"]
-                if start < 0 or length <= 0 or 2 * (start + length) > len(encoded):
-                    continue
-                link = encoded[2 * start : 2 * (start + length)].decode("utf-16-le")
-                if "://" not in link and not link.startswith(("/", "mailto:")):
-                    link = "https://" + link
-            else:
-                continue
-            url = urlsplit(link)
-            if url.scheme in ("http", "https") and url.hostname and not url.username and len(link) <= 2048:
-                links.append(link)
-        except (KeyError, TypeError, ValueError, AttributeError):
-            continue
-    return tuple(dict.fromkeys(links))[:30]
 
 
 def parse_bot_post(

@@ -7,6 +7,7 @@ MyUni — личная лента IT-возможностей для студе�
 - Интерфейс — React, TypeScript и CSS в `frontend/`, сборка Vite. В Docker сборка выполняется отдельно, FastAPI отдаёт статику и API с одного адреса. Маршруты подключаются в `app/api/router.py`.
 - Контракты запросов и ответов — `app/schemas/` (Pydantic 2). Хранение — `app/models/`, PostgreSQL и SQLAlchemy AsyncSession. Изменения схемы оформляй миграцией в `alembic/versions/`.
 - Студенческий сбор в `app/api/daily_shortlist.py` держит исходники в памяти до извлечения карточек. Дневные разобранные кандидаты живут в памяти процесса. Реакции сохраняются по стабильному ID. Редакционный импорт сохраняет исходник в RawContent. Классификация предлагает поля карточки, правила публикации находятся в `app/services/publication.py`. Студенческий каталог в `app/api/opportunities.py` читает opportunity_review. Исходная ссылка и стабильный ID связывают карточку с объявлением.
+- Студенческий сбор читает выбранные публичные Telegram-группы и каналы через `app/services/telegram_history.py`. Параметры служебной сессии и резервные пути описаны в `docs/telegram-sources.md`.
 - Локальный запуск — `scripts/start-demo.sh` и Docker Compose. Данные первого запуска готовит `scripts/prepare_demo.py`. Python и зависимости сверяй с Dockerfile и requirements.txt. Для публичного стенда используй docs/deploy-free.md.
 
 ## Что сохранять при изменениях

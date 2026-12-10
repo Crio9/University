@@ -1,4 +1,5 @@
 import pytest
+from pydantic import SecretStr
 
 from app.core.config import settings
 
@@ -10,5 +11,6 @@ def disable_live_ai(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def use_legacy_telegram_by_default(monkeypatch):
+def disable_live_telegram(monkeypatch):
     monkeypatch.setattr(settings, "TELEGRAM_USE_BOT", False)
+    monkeypatch.setattr(settings, "TELEGRAM_SESSION", SecretStr(""))

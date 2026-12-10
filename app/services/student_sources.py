@@ -16,7 +16,10 @@ from app.core.config import settings
 from app.schemas.raw_content import RawContentCreate
 from app.services.publication import MONTHS, MOSCOW, source_datetime
 from app.services.telegram_bot_source import read_channel_messages
-from app.services.telegram_source import TelegramFetchError, TelegramMessage, clean_channel
+from app.services.telegram_history import TelegramHistoryTemporarilyUnavailable, telegram_history
+from app.services.telegram_source import (
+    TelegramFetchError, TelegramMessage, clean_channel, fetch_channel_messages,
+)
 
 LIMIT = 25
 RKSI_URL = "https://rksi.ru/umirhack2026"
@@ -55,17 +58,33 @@ class StudentSource(BaseModel):
             return self
 
         value = self.username
-        if self.platform == "telegram" and re.match(r"(?:t\.me|telegram\.me)/", value, re.I):
-            value = "https://" + value
-        if "://" in value:
-            url = urlsplit(value)
-            hosts = {"t.me", "telegram.me"} if self.platform == "telegram" else {"vk.com", "vk.ru"}
-            if url.scheme != "https" or url.netloc.lower() not in hosts or url.query or url.fragment:
-                raise ValueError("Укажите username или публичную ссылку на источник")
-            value = url.path.strip("/")
         if self.platform == "telegram":
+            if re.match(r"(?:(?:[a-z0-9_]+\.)?t\.me|telegram\.me)(?:/|$)", value, re.I):
+                value = "https://" + value
+            if "://" in value:
+                url = urlsplit(value)
+                if url.scheme != "https" or url.query or url.fragment:
+                    raise ValueError("Укажите публичный @username или ссылку Telegram.")
+                path = url.path.strip("/")
+                if url.netloc.lower() in {"t.me", "telegram.me"}:
+                    parts = path.removeprefix("s/").split("/")
+                    if len(parts) > 1 and (
+                        parts[0].lower() in {"c", "joinchat"} or len(parts) > 3
+                        or not all(re.fullmatch(r"[1-9][0-9]*", part) for part in parts[1:])
+                    ):
+                        raise ValueError("Укажите публичную ссылку на группу или канал Telegram.")
+                    value = parts[0]
+                elif url.netloc.lower().endswith(".t.me") and not path:
+                    value = url.netloc[:-len(".t.me")]
+                else:
+                    raise ValueError("Укажите публичную ссылку на группу или канал Telegram.")
             self.username = clean_channel(value.removeprefix("s/"))
         else:
+            if "://" in value:
+                url = urlsplit(value)
+                if url.scheme != "https" or url.netloc.lower() not in {"vk.com", "vk.ru"} or url.query or url.fragment:
+                    raise ValueError("Укажите username или публичную ссылку на источник")
+                value = url.path.strip("/")
             self.username = value.removeprefix("@").lower()
             if not VK_USERNAME.fullmatch(self.username):
                 raise ValueError("Укажите короткое имя сообщества VK")
@@ -126,23 +145,42 @@ def telegram_export(username: str, contents: str):
     return sorted(parsed, key=lambda message: message.message_id, reverse=True)
 
 
-async def read_telegram(username, export_text=None):
+async def read_live_telegram(username: str) -> list[TelegramMessage]:
+    if settings.TELEGRAM_SESSION:
+        try:
+            return await telegram_history.read(username, limit=120)
+        except TelegramHistoryTemporarilyUnavailable as exc:
+            try:
+                # A short public preview is still useful if MTProto has a transport outage.
+                async with asyncio.timeout(12):
+                    return await fetch_channel_messages(username, limit=120, page_limit=3)
+            except (TimeoutError, TelegramFetchError):
+                raise exc from None
+
+    if settings.TELEGRAM_USE_BOT:
+        try:
+            messages = await read_channel_messages(username, limit=120, page_limit=6)
+        except TelegramFetchError:
+            messages = []
+        if messages:
+            return messages
+        return await fetch_channel_messages(username, limit=120, page_limit=6)
+
+    return await read_channel_messages(username, limit=120, page_limit=6)
+
+
+async def read_telegram(username: str, export_text: str | None = None):
     if export_text is not None:
         # The upload size is bounded at the API. Scan the whole supplied file.
         messages = telegram_export(username, export_text)
     else:
         try:
-            messages = await read_channel_messages(username, limit=120, page_limit=6)
+            messages = await read_live_telegram(username)
         except TelegramFetchError as exc:
-            if settings.TELEGRAM_USE_BOT:
+            if settings.TELEGRAM_SESSION:
                 raise SourceUnavailable(str(exc)) from exc
-            raise SourceUnavailable("Telegram не даёт публичную ленту этого источника. "
-                                    "Загрузите JSON из Telegram Desktop или выберите публичный канал.") from exc
-        if settings.TELEGRAM_USE_BOT and not messages:
-            raise SourceUnavailable(
-                "Бот ещё не получил посты этого канала. Подключите канал к боту "
-                "или загрузите JSON из Telegram Desktop."
-            )
+            raise SourceUnavailable("Не удалось прочитать публичную ленту Telegram. "
+                                    "Можно загрузить JSON из Telegram Desktop.") from exc
     return [telegram_record(message) for message in messages]
 
 

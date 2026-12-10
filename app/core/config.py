@@ -21,6 +21,9 @@ class Settings(BaseSettings):
 
     VK_ACCESS_TOKEN: str = ""
 
+    TELEGRAM_API_ID: int = Field(default=0, ge=0)
+    TELEGRAM_API_HASH: SecretStr = SecretStr("")
+    TELEGRAM_SESSION: SecretStr = SecretStr("")
     TELEGRAM_USE_BOT: bool = False
     TELEGRAM_BOT_TOKEN: SecretStr = SecretStr("")
     TELEGRAM_BOT_CHANNELS: str = ""
