@@ -54,8 +54,28 @@ TOPICS = {
     "RESEARCH": r"исследован|научн",
 }
 JOB_HEADING = re.compile(r"^\W*(?:#?вакансия\b|vacancy\b)", re.I)
-VACANCY_LABEL = re.compile(r"^(?:вакансия|vacancy)\s*[:—–-]?\s*$", re.I)
 TAG_PREFIX = re.compile(r"^(?:#\w+[\s,;]*)+")
+RESUME_HEADER = re.compile(r"(?:^|\s)#(?:резюме|cv|ищуработу)\b|^\s*резюме\s*[:—–-]", re.I | re.M)
+JOB_SEEKING = re.compile(
+    r"\b(?:ищу (?:работу|стажировку|позицию|проект)|рассматриваю (?:предложения|вакансии)|looking for (?:a job|work))\b",
+    re.I,
+)
+GENERIC_TITLE = re.compile(
+    r"^(?:всем\s+привет|привет(?:ствуйте)?|добрый\s+(?:день|вечер)|здравствуйте|"
+    r"вакансия|vacancy|ищем|hiring|анонс|стажировка|мероприятие)[.!:—–\s-]*$",
+    re.I,
+)
+IT_WORK = re.compile(
+    r"\b(?:back[ -]?end|front[ -]?end|full[ -]?stack|devops|sre|qa|software|data (?:engineer|scientist|analyst)|"
+    r"fastapi|django|golang|java|python|javascript|typescript|react|vue|node\.js|postgresql|sql|"
+    r"kubernetes|docker|rest api|grpc|websockets?|graphql|gitlab|ci/cd|ml|llm|ctf|pentest)\b|"
+    r"б[эе]кенд|фронтенд|фулстек|программист|программирован|тестирован\w*\s+(?:по|приложен)|"
+    r"машинн\w+ обучен|кибербезопас|информационн\w+ безопас|микросервис|серверн\w+\s+част|"
+    r"разработ\w+\s+(?:(?:веб|мобильн\w+|серверн\w+)\s+)?(?:приложен|микросервис|программ|api)|"
+    r"(?:аналитик|анализ|инженер)\w*\s+данных|\b(?:по|для)\s+аналитик[аеуи]\b|нейросет|системн\w+\s+аналитик",
+    re.I,
+)
+EMPLOYMENT_TYPES = {"junior_job", "internship"}
 LEVEL_MARKERS: dict[JobLevel, re.Pattern] = {
     "junior": re.compile(r"\b(?:junior|джуниор|джун|младш\w+)\b", re.I),
     "middle": re.compile(r"\b(?:middle|mid[- ]level|мидл)\b", re.I),
@@ -67,7 +87,7 @@ LEVEL_FIELD = re.compile(r"^\W*(?:уровень|грейд|level|seniority)(?:\
 
 def vacancy_role(lines, heading):
     return next((role for line in lines[:6] if (role := TAG_PREFIX.sub("", line).strip())
-                 and not VACANCY_LABEL.fullmatch(role)), heading)
+                 and not GENERIC_TITLE.fullmatch(role)), heading)
 
 
 def vacancy_levels(text: str) -> tuple[JobLevel, ...]:
@@ -205,6 +225,23 @@ def source_summary(lines, title, kind):
     return short_text(" ".join(part if part.endswith((".", "!", "?")) else part + "." for part in chosen), 220)
 
 
+def has_technical_work(text: str) -> bool:
+    return bool(IT_WORK.search(LINK_OR_TAG.sub("", text)))
+
+
+def student_title(text, lines, suggested):
+    if suggested and " ".join(suggested.split()).casefold() in " ".join(text.split()).casefold():
+        title = clean_snippet(suggested)
+        if title and not GENERIC_TITLE.fullmatch(title) and not BOILERPLATE.match(title):
+            return title
+    return next(
+        (title for line in lines if (title := clean_snippet(line))
+         and not GENERIC_TITLE.fullmatch(title) and not BOILERPLATE.match(title)
+         and not SECTION_LABEL.fullmatch(title)),
+        "",
+    )
+
+
 def source_event_day(text, published):
     match = EVENT_DAY.search(text)
     if not match or not (published or match[4]):
@@ -300,9 +337,16 @@ def extracted_card(raw, now, *, model_classified=False):
 
     source_title = vacancy_role(lines, heading) if kind == "junior_job" else heading
     clean_title = clean_snippet(metadata.get("title") or source_title) or source_title
+    base = reviewed or ReviewedOpportunity()
+    if raw.source_type == "telegram" and not trusted:
+        if kind in EMPLOYMENT_TYPES and not has_technical_work(raw.raw_text):
+            return None
+        clean_title = student_title(raw.raw_text, lines, base.title)
+        if not clean_title:
+            return None
+        base = base.model_copy(update={"title": ""})
     title = short_text(re.sub(r"^что\s*:\s*", "", clean_title, flags=re.I), 110)
     summary = source_summary([line for line in lines[1:] if line != source_title], title, kind)
-    base = reviewed or ReviewedOpportunity()
     requirement = EDUCATION_REQUIRED.search(raw.raw_text)
     return base.model_copy(update={
         "title": base.title or title, "summary": base.summary or summary,
@@ -353,6 +397,10 @@ class StudentOpportunity:
 
 
 def source_candidate(record, now, proposal: OpportunityFields | None = None, *, model_classified=False):
+    if record.source_type == "telegram" and (
+        RESUME_HEADER.search(record.raw_text[:400]) or JOB_SEEKING.search(record.raw_text[:500])
+    ):
+        return None
     raw = RawContent(**record.model_dump())
     if proposal is not None:
         raw.opportunity_review = proposal.model_dump(mode="json", include=set(OpportunityFields.model_fields))

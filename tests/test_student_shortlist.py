@@ -177,3 +177,43 @@ def test_nvidia_topic_alias_is_canonicalized_but_unknown_codes_fail_validation()
     assert StudentLabel.model_validate(label | {"topics": ["AI_DATA", "ML"]}).topics == ["AI_DATA"]
     with pytest.raises(ValidationError):
         StudentLabel.model_validate(label | {"topics": ["WEB3"]})
+
+
+@pytest.mark.asyncio
+async def test_telegram_job_needs_grounded_technical_evidence_and_a_meaningful_title(monkeypatch):
+    from app.services import student_classifier
+
+    now = datetime.now(timezone.utc)
+    texts = [
+        "#вакансия #fullstack\nВсем привет!\nFullstack Developer — Example Labs\n"
+        "Разработка серверных сервисов на FastAPI и клиентской части на React.",
+        "Инженер по стандартизации и контролю эксплуатации оборудования\n"
+        "Курорт ищет технического специалиста для подготовки инструкций и карточек оборудования на корпоративном портале.",
+        "#резюме #frontend #vue #react\nВсем привет!\nЯ Frontend-разработчик, пишу на Vue. Резюме по запросу.",
+        "#вакансия\nДобрый день!\nBackend-разработчик\nПоддержка API на Django.",
+    ]
+    posts = [telegram_record(TelegramMessage("it_61job", index, text, now))
+             for index, text in enumerate(texts, start=1)]
+
+    async def labels(_):
+        return {"items": [
+            {"index": 0, "kind": "opportunity", "type": "junior_job", "topics": ["BACKEND", "FRONTEND"],
+             "title": "Fullstack Developer — Example Labs", "technical_evidence": "Разработка серверных сервисов на FastAPI"},
+            {"index": 1, "kind": "opportunity", "type": "junior_job", "topics": ["BACKEND"],
+             "title": "Инженер backend", "technical_evidence": "на корпоративном портале"},
+            {"index": 2, "kind": "opportunity", "type": "junior_job", "topics": ["FRONTEND"],
+             "title": "Всем привет!", "technical_evidence": "пишу на Vue"},
+            {"index": 3, "kind": "opportunity", "type": "junior_job", "topics": ["BACKEND"],
+             "title": "Выдуманная должность", "technical_evidence": "Поддержка API на Django"},
+        ]}
+
+    monkeypatch.setattr(student_classifier, "request_student_labels", labels)
+    proposals = await student_classifier.classify_telegram_batch(posts)
+    assert 1 not in proposals  # The model mislabelled a resort equipment job.
+    candidates = [
+        source_candidate(record, now, proposals.get(index), model_classified=index in proposals)
+        for index, record in enumerate(posts)
+    ]
+    assert [candidate.card.title for candidate in candidates if candidate] == [
+        "Fullstack Developer — Example Labs", "Backend-разработчик",
+    ]
