@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.db.database import get_db
 from app.dependencies.auth import require_roles
 from app.models import DailyShortlist, ShortlistFeedback, User
+from app.services.prepared_catalog import PREPARED_RUN_TOKEN, load_prepared_catalog
 from app.services.processing import get_processing_session_factory
 from app.services.profiles import opportunity_profile_complete
 from app.services.publication import MOSCOW
@@ -36,7 +37,7 @@ student = Depends(require_roles("student"))
 logger = logging.getLogger(__name__)
 MAX_TELEGRAM_EXPORT_BYTES = 8 * 1024 * 1024
 TELEGRAM_AI_BATCH_SIZE = 8
-COLLECTION_TTL = timedelta(minutes=3)
+COLLECTION_GRACE = timedelta(seconds=65)
 DEFAULT_SOURCE_SELECTION = [source.model_dump() for source in DEFAULT_STUDENT_SOURCES]
 
 
@@ -98,7 +99,7 @@ def moscow_day(now):
 
 
 def collection_waiting(run, now):
-    return run.report is None and utc(run.started_at) + COLLECTION_TTL > now
+    return run.report is None and utc(run.started_at) + timedelta(seconds=settings.STUDENT_AI_COLLECTION_TIMEOUT_SECONDS) + COLLECTION_GRACE > now
 
 
 async def lock_student(db, user_id):
@@ -119,18 +120,30 @@ async def fetch_report(source, export_text):
     return {"source": source.model_dump(), "status": "error", "reason": reason}, []
 
 
-async def classify_telegram_batches(records):
+async def classify_telegram_batches(records, *, budget=None, rpm=None):
     """Keep completed model batches when another batch fails or exceeds the shared deadline."""
     proposals = {}
     starts = range(0, len(records), TELEGRAM_AI_BATCH_SIZE)
     offsets = iter(starts)
     workers = min(settings.AI_PROCESSING_CONCURRENCY, len(starts))
+    request_slot = asyncio.Lock()
+    next_request = 0.0
+
+    async def pace_request():
+        nonlocal next_request
+        if not rpm:
+            return
+        clock = asyncio.get_running_loop().time
+        async with request_slot:
+            await asyncio.sleep(max(0, next_request - clock()))
+            next_request = clock() + 60 / rpm
 
     async def classify():
         for start in offsets:
             batch = records[start:start + TELEGRAM_AI_BATCH_SIZE]
             for _ in range(2):
                 try:
+                    await pace_request()
                     labels = await classify_telegram_batch([record for _, record in batch])
                 except Exception as exc:
                     logger.warning("Telegram batch classification failed: %s", type(exc).__name__)
@@ -141,7 +154,7 @@ async def classify_telegram_batches(records):
                     break
 
     try:
-        async with asyncio.timeout(120):
+        async with asyncio.timeout(budget if budget is not None else settings.STUDENT_AI_COLLECTION_TIMEOUT_SECONDS):
             await asyncio.gather(*(classify() for _ in range(workers)))
     except TimeoutError:
         logger.warning("Telegram classification exceeded its collection budget")
@@ -251,14 +264,17 @@ async def start_daily(
     sources = [source.model_dump() for source in body.selected_sources()]
     await lock_student(db, user.id)
     run = await db.get(DailyShortlist, (user.id, day))
-    if run and run.sources == sources and run.demo == body.demo and not body.telegram_exports:
+    prepared = await load_prepared_catalog(db, day, now) if settings.STUDENT_PREPARED_CATALOG and body.preset else None
+    if settings.STUDENT_PREPARED_CATALOG and body.preset and prepared is None:
+        raise HTTPException(503, "Готовый каталог пока не загружен.")
+    if not prepared and run and run.sources == sources and run.demo == body.demo and not body.telegram_exports:
         if collection_waiting(run, now):
             return {"status": "collecting"}
         batch = get_batch(run.run_token, day)
         if run.report is not None and batch and batch.ai_requested == body.use_ai and not body.retry:
             return {"status": "collected"}
 
-    token = uuid4().hex
+    token = PREPARED_RUN_TOKEN if prepared else uuid4().hex
     if run is None:
         run = DailyShortlist(user_id=user.id, day=day)
         db.add(run)
@@ -266,12 +282,14 @@ async def start_daily(
     run.started_at = now
     run.sources = sources
     run.demo = body.demo
-    run.report = None
+    run.report = prepared[1] if prepared else None
     run.raw_ids = []
     run.profile_key = None
     run.items = None
     user_id = user.id
     await db.commit()
+    if prepared:
+        return {"status": "collected"}
     background.add_task(collect_daily, user_id, day, token, body, str(request.base_url).rstrip("/"), sessions)
     return {"status": "collecting"}
 
@@ -287,25 +305,28 @@ async def daily(user=student, db: AsyncSession = Depends(get_db)):
     profile, topics = await student_preferences(db, user.id)
     complete = profile is not None and opportunity_profile_complete(profile.course, topics)
     sources = saved.sources if saved else []
+    prepared = await load_prepared_catalog(db, day, now) if settings.STUDENT_PREPARED_CATALOG else None
     result = {
         "day": day, "status": "new", "demo_available": settings.STUDENT_DEMO,
         "ai_available": bool(settings.NVIDIA_API_KEY), "classifier": None,
         "telegram_ai_available": bool(settings.NVIDIA_API_KEY and settings.STUDENT_TELEGRAM_AI),
         "demo": saved.demo if saved else False, "sources": sources,
-        "preset": "default" if sources == DEFAULT_SOURCE_SELECTION else None,
+        "prepared_available": prepared is not None,
+        "preset": "default" if sources == DEFAULT_SOURCE_SELECTION or (run is None and prepared) else None,
         "profile_complete": complete, "report": [], "items": [],
     }
     if run is None:
         return result
     if run.report is None:
         return result | {"status": "collecting" if collection_waiting(run, now) else "interrupted"}
-    result["report"] = run.report
-    if all(report["status"] == "error" for report in run.report):
+    report = prepared[1] if prepared and run.run_token == PREPARED_RUN_TOKEN else run.report
+    result["report"] = report
+    if report and all(source["status"] == "error" for source in report):
         return result | {"status": "error"}
     if not complete:
         return result | {"status": "profile_needed"}
 
-    batch = get_batch(run.run_token, day)
+    batch = prepared[0] if prepared and run.run_token == PREPARED_RUN_TOKEN else get_batch(run.run_token, day)
     if batch is None:
         return result | {"status": "interrupted"}
     items = await ranked_items(db, user.id, day, batch, profile, topics, now)
@@ -326,6 +347,9 @@ async def react(body: FeedbackRequest, user=student, db: AsyncSession = Depends(
     await lock_student(db, user.id)
     run = await db.get(DailyShortlist, (user.id, day))
     batch = get_batch(run.run_token, day) if run and run.report is not None else None
+    if run and run.run_token == PREPARED_RUN_TOKEN and settings.STUDENT_PREPARED_CATALOG:
+        prepared = await load_prepared_catalog(db, day, now)
+        batch = prepared[0] if prepared else None
     profile, topics = await student_preferences(db, user.id)
     items = await ranked_items(db, user.id, day, batch, profile, topics, now) if batch and profile else []
     if not any(item["id"] == body.raw_id for item in items):

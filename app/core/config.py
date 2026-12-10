@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     ENVIRONMENT: Literal["development", "test", "production"] = "development"
     DEBUG: bool = True
     STUDENT_DEMO: bool = False
+    STUDENT_PREPARED_CATALOG: bool = False
     DATABASE_URL: str = "postgresql+asyncpg://uni:uni@localhost:5432/uni_service"
     ALEMBIC_DATABASE_URL: str = (
         "postgresql+psycopg2://uni:uni@localhost:5432/uni_service"
@@ -22,6 +23,7 @@ class Settings(BaseSettings):
     VK_ACCESS_TOKEN: str = ""
 
     STUDENT_TELEGRAM_AI: bool = False
+    STUDENT_AI_COLLECTION_TIMEOUT_SECONDS: int = Field(default=360, ge=30, le=1800)
     NVIDIA_API_KEY: str = ""
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
     NVIDIA_MODEL: str = "nvidia/nemotron-3.5-lightning-30b-a3b"

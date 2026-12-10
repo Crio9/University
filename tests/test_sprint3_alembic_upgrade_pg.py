@@ -123,7 +123,7 @@ def test_upgrade_from_either_sprint3_branch_preserves_schedule_and_staff_grants(
 
         with scoped_engine.connect() as connection:
             heads = connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
-            assert heads == ["0013_telegram_channel_posts"]
+            assert heads == ["0014_prepared_student_catalog"]
             preserved = connection.execute(text("""
                 SELECT opportunity_review, opportunity_edited FROM raw_contents WHERE id = :raw_id
             """), {"raw_id": raw_id}).one()

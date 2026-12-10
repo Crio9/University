@@ -279,3 +279,35 @@ async def test_daily_accepts_8_mib_telegram_export(env):
     # The character count is still under the limit, but the UTF-8 bytes are not.
     payload["telegram_exports"][channel] = "я" * (MAX_TELEGRAM_EXPORT_BYTES // 2 + 1)
     assert (await env["client"].post(DAILY, headers=env["student"], json=payload)).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_default_prepared_catalog_works_without_fetching_or_process_cache(env, monkeypatch):
+    from app.api import daily_shortlist
+    from app.models import PreparedCatalog
+    from app.services.prepared_catalog import CatalogSnapshot
+    from app.services.shortlist_demo import demo_records
+    from app.services.student_opportunities import source_candidate
+
+    monkeypatch.setattr(daily_shortlist.settings, "STUDENT_PREPARED_CATALOG", True)
+    now = datetime.now(timezone.utc)
+    candidate = source_candidate(demo_records("http://test", now)[0], now)
+    snapshot = CatalogSnapshot(prepared_at=now, candidates=[candidate], report=[])
+    async with env["Session"].begin() as db:
+        topic = await db.scalar(select(Tag.id).where(Tag.code == "AI_DATA"))
+        db.add(PreparedCatalog(id=1, prepared_at=now, **snapshot.model_dump(mode="json", exclude={"prepared_at"})))
+
+    async def fail_if_fetched(*_):
+        pytest.fail("A prepared catalog must not fetch sources")
+
+    monkeypatch.setattr(daily_shortlist, "read_student_source", fail_if_fetched)
+    client, headers = env["client"], env["student"]
+    state = (await client.get(DAILY, headers=headers)).json()
+    assert state["prepared_available"] and state["preset"] == "default"
+    assert (await client.post(DAILY, headers=headers, json={"preset": "default"})).status_code == 202
+    assert (await client.put(
+        "/api/v1/profile/student", headers=headers, json={"course": 3, "interest_ids": [topic]},
+    )).is_success
+    assert (await client.get(DAILY, headers=headers)).json()["classifier"] == "prepared"
+    response = await client.post(DAILY + "/feedback", headers=headers, json={"raw_id": candidate.id, "kind": "opened"})
+    assert response.is_success
