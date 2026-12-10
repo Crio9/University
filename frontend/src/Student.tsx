@@ -68,7 +68,7 @@ function SourcesForm({ saved, preset, demo, aiAvailable, busy, onStart }: {
       return;
     }
     if (sources.some(source => source.platform === "telegram" && /^https?:\/\//i.test(source.username)
-      && !/^https:\/\/(?:(?:[a-z0-9_]+\.)?t\.me|telegram\.me)(?:\/|$)/i.test(source.username))) {
+      && !/^https:\/\/(?:t\.me|telegram\.me)\//i.test(source.username))) {
       setError("Вставь ссылку Telegram. Подключённые сайты уже есть в «Дефолтике».");
       return;
     }
@@ -104,7 +104,7 @@ function SourcesForm({ saved, preset, demo, aiAvailable, busy, onStart }: {
         <label className="source-pack">
           <input type="radio" name="source-selection" checked={custom}
             onChange={() => { setCustom(true); setError(""); }} />
-          <span><strong>Свои источники</strong><small>@username или ссылка на публичную группу или канал Telegram.</small></span>
+          <span><strong>Свои источники</strong><small>Ссылка или @username. Для Telegram-чата можно добавить экспорт.</small></span>
         </label>
       </fieldset>
       {custom && <div className="stack source-custom">

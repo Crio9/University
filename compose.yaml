@@ -31,10 +31,6 @@ services:
       JWT_ALGORITHM: HS256
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-60}
       VK_ACCESS_TOKEN: ${VK_ACCESS_TOKEN:-}
-      TELEGRAM_API_ID: ${TELEGRAM_API_ID:-0}
-      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
-      TELEGRAM_SESSION: ${TELEGRAM_SESSION:-}
-      TELEGRAM_USE_BOT: ${TELEGRAM_USE_BOT:-false}
       NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
       NVIDIA_BASE_URL: ${NVIDIA_BASE_URL:-https://integrate.api.nvidia.com/v1}
       NVIDIA_MODEL: ${NVIDIA_MODEL:-nvidia/nemotron-3.5-lightning-30b-a3b}
@@ -48,21 +44,6 @@ services:
       interval: 10s
       timeout: 3s
       retries: 10
-
-  telegram-bot:
-    profiles: [telegram]
-    build: .
-    command: ["python", "-m", "scripts.run_telegram_bot"]
-    restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
-    environment:
-      DEBUG: "false"
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-uni}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-uni_service}
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
-      TELEGRAM_BOT_CHANNELS: ${TELEGRAM_BOT_CHANNELS:-}
-      TELEGRAM_BOT_FORWARDERS: ${TELEGRAM_BOT_FORWARDERS:-}
 
 volumes:
   postgres_data:

@@ -48,7 +48,7 @@ async def test_sync_isolates_source_failures_and_deduplicates_catalog(flow_env, 
     async def timepad(limit, event_ids):
         return [to_raw(item, now, False)]
 
-    monkeypatch.setattr(catalog_sync, "read_channel_messages", fetch)
+    monkeypatch.setattr(catalog_sync, "fetch_channel_messages", fetch)
     monkeypatch.setattr(catalog_sync, "fetch_timepad", timepad)
     env["provider"].result = valid_result(opportunity={
         "type": "event", "title": "Митап о данных", "summary": "Доклады",
@@ -95,7 +95,7 @@ async def test_timepad_timeout_and_empty_preview_are_reported_individually(flow_
     async def timepad(limit, event_ids):
         raise httpx.ConnectTimeout("timeout")
 
-    monkeypatch.setattr(catalog_sync, "read_channel_messages", fetch)
+    monkeypatch.setattr(catalog_sync, "fetch_channel_messages", fetch)
     monkeypatch.setattr(catalog_sync, "fetch_timepad", timepad)
     response = await flow_env["client"].post("/api/v1/ingest/sources/sync", json={}, headers=flow_env["staff"])
     assert response.json()["timepad"]["reason"] == "timeout"
