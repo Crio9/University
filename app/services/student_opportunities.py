@@ -125,11 +125,28 @@ SECTION_LABEL = re.compile(
     re.I,
 )
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[А-ЯЁA-Z])")
+EVENT_MONTH_YEAR = r"\s+(?P<month>" + "|".join(MONTHS) + r")(?:\s+(?P<year>20\d{2}))?\b"
 EVENT_DAY = re.compile(
     r"^\W*(?:когда\s*[:—–-]?\s*|дата\s+проведения\s*[:—–-]?\s*)"
-    r"(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?\s+(" + "|".join(MONTHS) + r")(?:\s+(\d{4}))?\b",
-    re.I | re.M,
+    r"(?P<day>\d{1,2})(?:\s*[-–—]\s*(?P<last_day>\d{1,2}))?"
+    + EVENT_MONTH_YEAR, re.I | re.M,
 )
+EVENT_TITLE_RANGE = re.compile(
+    r"\b\d{1,2}\s*[-–—]\s*(?P<day>\d{1,2})" + EVENT_MONTH_YEAR, re.I,
+)
+EVENT_LEADING_DAY = re.compile(
+    r"^\s*(?:(?:понедельник|вторник|среда|четверг|пятница|суббота|воскресенье)\s*,\s*)?"
+    r"(?P<day>\d{1,2})" + EVENT_MONTH_YEAR, re.I | re.M,
+)
+EVENT_INVITATION = re.compile(
+    r"\b(?:приглашаем на|приходи(?:те)? на)\s+(?:митап|встречу|конференцию|хакатон)|"
+    r"\bрегистраци\w*\s+(?:открыт\w*|обязательн\w*|здесь)|\bнужна регистрация\b", re.I,
+)
+GRANT_INVITATION = re.compile(
+    r"\b(?:открыт\w*|начал\w*)\s+при[её]м заявок|\bпринимаем заявки|"
+    r"\bподать заявку на (?:конкурс|грант)|\bобъявля\w* конкурс", re.I,
+)
+MULTI_OFFER = re.compile(r"^(?:дайджест|подборка|список)\b", re.I)
 ROLE_DETAIL = re.compile(
     r"\b(?:впереди|предстоит|на стажировке|реальн\w+ проект\w*|в программе|спикер\w*)\b", re.I,
 )
@@ -244,13 +261,18 @@ def student_title(text, lines, suggested):
 
 def source_event_day(text, published):
     match = EVENT_DAY.search(text)
-    if not match or not (published or match[4]):
+    if not match:
+        # A range in the event title is an event date, unlike an isolated date elsewhere.
+        heading = next((line for line in text.splitlines() if clean_snippet(line)), "")
+        match = EVENT_TITLE_RANGE.search(heading) or EVENT_LEADING_DAY.search(text)
+    if not match or not (published or match["year"]):
         return None
-    month = MONTHS.index(match[3].casefold()) + 1
+    month = MONTHS.index(match["month"].casefold()) + 1
     baseline = published.astimezone(MOSCOW) if published else None
-    year = int(match[4]) if match[4] else baseline.year + int(baseline.month == 12 and month == 1)
+    year = int(match["year"]) if match["year"] else baseline.year + int(baseline.month == 12 and month == 1)
+    day = int(match.groupdict().get("last_day") or match["day"])
     try:
-        return datetime(year, month, int(match[2] or match[1]), 23, 59, 59, tzinfo=MOSCOW)
+        return datetime(year, month, day, 23, 59, 59, tzinfo=MOSCOW)
     except ValueError:
         return None
 
@@ -280,10 +302,9 @@ def extracted_card(raw, now, *, model_classified=False):
     trusted = reviewed is not None and reviewed.status == "published"
     if reviewed and reviewed.kind in ("report", "cancelled"):
         return None
-    if not model_classified and re.search(r"^\s*(?:дайджест|подборка|список)\b", heading, re.I):
+    if MULTI_OFFER.match(clean_snippet(heading)):
         return None
-    if (not model_classified and COURSE_OFFER.search(heading)
-            and not re.search(KINDS["internship"], heading, re.I)):
+    if COURSE_OFFER.search(heading) and not re.search(KINDS["internship"], heading, re.I):
         return None
     kind = (reviewed.type if reviewed else None) or next(
         (kind for text in (heading.casefold(), contents) for kind, pattern in KINDS.items()
@@ -318,6 +339,11 @@ def extracted_card(raw, now, *, model_classified=False):
     event_end = utc(source_datetime(metadata.get("ends_at"))) or (reviewed.event_cutoff() if reviewed else None)
     if not event_end and kind in ("event", "hackathon"):
         event_end = source_event_day(contents, published)
+    if raw.source_type == "telegram" and not trusted:
+        if kind in ("event", "hackathon") and not (event_end or deadline or EVENT_INVITATION.search(raw.raw_text)):
+            return None
+        if kind == "grant" and not GRANT_INVITATION.search(raw.raw_text):
+            return None
     cutoffs = [value for value in (deadline, event_end, reviewed.review_by if trusted else None) if value]
     if any(value < now for value in cutoffs):
         return None
