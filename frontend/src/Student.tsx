@@ -425,7 +425,12 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
 
   const visibleCatalog = catalog.filter(item => {
     const query = search.trim().toLocaleLowerCase("ru");
-    const matchesSearch = !query || [item.title, item.summary, item.city || ""]
+    const searchValues = [
+      item.title, item.summary, item.city || "",
+      ...(item.topics || []).map(topic => topics[topic] || topic),
+      ...(item.skills || []),
+    ];
+    const matchesSearch = !query || searchValues
       .some(value => value.toLocaleLowerCase("ru").includes(query));
     return matchesSearch && (selectedType === "all" || item.type === selectedType);
   });
@@ -440,7 +445,11 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
     </nav></Header>
     <main className="container">
       {error && <p className="alert top-alert" role="alert">{error}</p>}
-      {view === "loading" && <p className="page-space" role="status">Загружаем возможности…</p>}
+      {view === "loading" && !error && <p className="page-space" role="status">Загружаем возможности…</p>}
+      {view === "loading" && error && <div className="catalog-empty">
+        <h3>Не удалось загрузить каталог</h3>
+        <button className="button" type="button" onClick={() => window.location.reload()}>Повторить загрузку</button>
+      </div>}
       {view === "home" && <>
         <section className="catalog-intro">
           <p className="eyebrow">ДГТУ · Ростов-на-Дону</p>
