@@ -111,6 +111,9 @@ export function OpportunityCard({ item, mode = "daily" }: { item: Opportunity; m
       </div>
       <h2>{item.title}</h2>
       {item.summary && <p className="description">{item.summary}</p>}
+      {mode === "catalog" && Boolean(item.topics?.length) && <div className="card-tags">
+        {item.topics?.map(topic => <span key={topic}>{topics[topic] || topic}</span>)}
+      </div>}
       {(interests.length > 0 || preferred) && <div className="why">
         <h3>Почему тебе подходит</h3>
         <p>{interests.length > 0 && <>Совпадает с твоими интересами <strong>{interests.join(", ")}</strong>.</>}
