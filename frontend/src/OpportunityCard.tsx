@@ -72,7 +72,7 @@ function CardFeedback({ item }: { item: Opportunity }) {
   </div>;
 }
 
-export function OpportunityCard({ item }: { item: Opportunity }) {
+export function OpportunityCard({ item, mode = "daily" }: { item: Opportunity; mode?: "daily" | "catalog" }) {
   const opened = useRef(false);
   const primaryUrl = safeUrl(item.action_url);
   const original = safeUrl(item.source_url);
@@ -91,12 +91,13 @@ export function OpportunityCard({ item }: { item: Opportunity }) {
   const hasDetails = Boolean(detailedConditions || item.contact || item.faculties.length || item.programs.length);
 
   function trackOpen() {
-    if (opened.current) return;
+    if (mode !== "daily" || opened.current) return;
     opened.current = true;
     sendReaction(item.id, "opened").catch(() => { opened.current = false; });
   }
 
   function trackClick() {
+    if (mode !== "daily") return;
     trackOpen();
     sendReaction(item.id, "clicked").catch(() => {});
   }
@@ -140,7 +141,7 @@ export function OpportunityCard({ item }: { item: Opportunity }) {
         {original && primaryUrl !== undefined && original !== primaryUrl && <a className="secondary-link"
           href={original} target="_blank" rel="noopener noreferrer" onClick={trackClick}>Первоисточник ↗</a>}
       </div>
-      <CardFeedback item={item} />
+      {mode === "daily" && <CardFeedback item={item} />}
     </div>
   </article>;
 }
