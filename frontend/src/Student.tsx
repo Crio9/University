@@ -479,4 +479,3 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
     </main>
   </>;
 }
-}
