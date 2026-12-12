@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { api, message, jobLevels, platforms, topics, types } from "./api";
-import type { Collection, Daily, InterestSuggestions, JobLevel, OpportunityType, Profile, Source, Tag } from "./api";
+import type { Collection, Daily, InterestSuggestions, JobLevel, Opportunity, OpportunityType, Profile, Source, Tag } from "./api";
 import { OpportunityCard } from "./OpportunityCard";
 import { Header } from "./Header";
 
@@ -13,7 +13,7 @@ const telegram = (username: string): Source => ({ platform: "telegram", username
 const website = (username: string): Source => ({ platform: "website", username });
 const offeredTypes = (Object.keys(types) as OpportunityType[]).filter(type => type !== "learning");
 const emptyProfileStatus = "Выбери курс и хотя бы один интерес, чтобы получить персональную подборку.";
-type View = "loading" | "sources" | "profile" | "daily";
+type View = "loading" | "home" | "sources" | "profile" | "daily";
 type SourceRow = { username: string; id: number; file?: File };
 
 function Setup({ step, children }: { step: "sources" | "profile"; children: ReactNode }) {
@@ -321,6 +321,10 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
   const [profile, setProfile] = useState(initialProfile);
   const [tags, setTags] = useState<Tag[]>([]);
   const [daily, setDaily] = useState<Daily>();
+  const [catalog, setCatalog] = useState<Opportunity[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [selectedType, setSelectedType] = useState<OpportunityType | "all">("all");
   const [view, setView] = useState<View>("loading");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -336,14 +340,24 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
     const controller = new AbortController();
     const { signal } = controller;
     async function enter() {
-      const [reference, state] = await Promise.all([
-        api<Tag[]>("/tags", { signal }), api<Daily>("/student/daily", { signal }),
+      const [reference, state, result] = await Promise.all([
+        api<Tag[]>("/tags", { signal }),
+        api<Daily>("/student/daily", { signal }),
+        api<{ profile_complete: boolean; items: Opportunity[] }>("/opportunities?view=all&limit=100", { signal }),
       ]);
       if (signal.aborted) return;
       setTags(reference);
-      await resumeDay(state, signal);
+      setDaily(state);
+      setCatalog(result.items);
+      setView("home");
+      setCatalogLoading(false);
     }
-    enter().catch(problem => { if (!signal.aborted) setError(message(problem)); });
+    enter().catch(problem => {
+      if (!signal.aborted) {
+        setError(message(problem));
+        setCatalogLoading(false);
+      }
+    });
     return () => controller.abort();
   }, []);
 
@@ -390,7 +404,7 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
         method: "PUT", body: { course, interest_ids, preferred_types, preferred_job_levels },
       });
       setProfile(updated.profile);
-      showDay(await api<Daily>("/student/daily"));
+      setView("home");
     });
   }
 
@@ -409,29 +423,60 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
     void run(async () => resumeDay(await api<Daily>("/student/daily")));
   }
 
+  const visibleCatalog = catalog.filter(item => {
+    const query = search.trim().toLocaleLowerCase("ru");
+    const matchesSearch = !query || [item.title, item.summary, item.city || ""]
+      .some(value => value.toLocaleLowerCase("ru").includes(query));
+    return matchesSearch && (selectedType === "all" || item.type === selectedType);
+  });
+
   return <>
     <Header><nav aria-label="Разделы" className="topnav">
-      <button className="text-button" aria-current={view === "sources" ? "page" : undefined} disabled={busy}
-        onClick={() => { setError(""); setView("sources"); }}>Источники</button>
-      {daily && daily.status !== "new" && <button className="text-button" aria-current={view === "daily" ? "page" : undefined}
-        disabled={busy} onClick={refresh}>Подборка</button>}
+      <button className="text-button" aria-current={view === "home" ? "page" : undefined}
+        onClick={() => { setError(""); setView("home"); }}>Главная</button>
+      <button className="text-button" aria-current={view === "profile" ? "page" : undefined}
+        onClick={() => { setError(""); setView("profile"); }}>Мой профиль</button>
       <button className="text-button" onClick={onLogout}>Выйти</button>
     </nav></Header>
     <main className="container">
       {error && <p className="alert top-alert" role="alert">{error}</p>}
-      {view === "loading" && !error && <p className="page-space" role="status">Загружаем настройки…</p>}
-      {view === "loading" && error && <button className="button" onClick={() => window.location.reload()}>Повторить загрузку</button>}
-      {view === "sources" && <SourcesForm saved={daily?.sources || []} preset={daily?.preset ?? null} demo={daily?.demo_available ?? false}
-        report={daily?.report ?? []} aiAvailable={daily?.ai_available ?? false} telegramAI={daily?.telegram_ai_available ?? false}
-        prepared={daily?.prepared_available ?? false} busy={busy} onStart={start} />}
-      {view === "profile" && <ProfileForm profile={profile} tags={tags} busy={busy} aiAvailable={daily?.ai_available ?? false}
-        collecting={daily?.status === "collecting"} onSave={save} />}
-      {view === "daily" && daily && <Picks daily={daily} profile={profile} tags={tags} busy={busy}
-        onEdit={() => { setError(""); setView("profile"); }}
-        onEditSources={() => { setError(""); setView("sources"); }}
-        onRetry={() => start(daily.demo ? {
-          demo: true, retry: true, use_ai: daily.ai_available && daily.classifier === "fallback",
-        } : daily.preset ? { preset: daily.preset, retry: true } : { sources: daily.sources, retry: true })} />}
+      {view === "loading" && <p className="page-space" role="status">Загружаем возможности…</p>}
+      {view === "home" && <>
+        <section className="catalog-intro">
+          <p className="eyebrow">ДГТУ · Ростов-на-Дону</p>
+          <h1>Возможности для твоего развития</h1>
+          <p className="muted">Стажировки, вакансии, хакатоны, мероприятия и образовательные программы.</p>
+        </section>
+        <section className="catalog-tools" aria-label="Поиск и фильтры">
+          <label className="catalog-search">Поиск возможностей
+            <input type="search" value={search} onChange={event => setSearch(event.target.value)}
+              placeholder="Название, направление или город" />
+          </label>
+          <label>Тип возможности
+            <select value={selectedType} onChange={event => setSelectedType(event.target.value as OpportunityType | "all")}>
+              <option value="all">Все типы</option>
+              {(Object.keys(types) as OpportunityType[]).map(type =>
+                <option value={type} key={type}>{types[type]}</option>
+              )}
+            </select>
+          </label>
+        </section>
+        <div className="catalog-meta">
+          <h2>Актуальные возможности</h2>
+          <span className="muted">{visibleCatalog.length} из {catalog.length}</span>
+        </div>
+        {catalogLoading && <p className="page-space" role="status">Загружаем каталог…</p>}
+        {!catalogLoading && visibleCatalog.length === 0 && <div className="catalog-empty">
+          <h3>Ничего не найдено</h3>
+          <p className="muted">Попробуй изменить запрос или выбрать другой тип возможности.</p>
+        </div>}
+        <div className="picks-grid">
+          {visibleCatalog.map(item => <OpportunityCard key={item.id} item={item} mode="catalog" />)}
+        </div>
+      </>}
+      {view === "profile" && <ProfileForm profile={profile} tags={tags} busy={busy}
+        aiAvailable={daily?.ai_available ?? false} collecting={false} onSave={save} />}
     </main>
   </>;
+}
 }
