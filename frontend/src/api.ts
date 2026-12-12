@@ -80,6 +80,8 @@ export interface Opportunity {
   conditions: string;
   contact: string | null;
   match_reasons: string[];
+  topics?: string[];
+  skills?: string[];
   job_levels?: JobLevel[];
   nvidia_topics?: string[];
   feedback?: Feedback | null;
