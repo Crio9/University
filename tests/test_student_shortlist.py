@@ -95,6 +95,42 @@ async def test_desktop_export_produces_cards_without_saving_posts(env, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_private_export_without_username_uses_chat_metadata_and_labelled_event_date(env):
+    now = datetime.now(timezone.utc)
+    event_day = now.date() + timedelta(days=3)
+    month = ("января февраля марта апреля мая июня июля августа сентября октября ноября декабря"
+             .split()[event_day.month - 1])
+    client, headers = env["client"], env["student"]
+    async with env["Session"]() as db:
+        topic = await db.scalar(select(Tag.id).where(Tag.code == "BACKEND"))
+    assert (await client.put("/api/v1/profile/student", headers=headers,
+                             json={"course": 3, "interest_ids": [topic]})).is_success
+    upload = json.dumps({
+        "id": 1234567890, "name": "Закрытый тестовый канал", "type": "private_channel",
+        "messages": [
+            {"id": 1, "type": "message", "date_unixtime": str(int(now.timestamp())), "text": ""},
+            {"id": 2, "type": "message", "date_unixtime": str(int(now.timestamp())), "text": [
+                {"type": "bold", "text": "Хакатон по backend-разработке"},
+                "\nПриглашаем студентов принять участие в хакатоне.\n",
+                f"📅 Дата: {event_day.day} {month} {event_day.year} года.\n",
+                "Подробности участия и регистрации будут опубликованы дополнительно.",
+            ]},
+        ],
+    })
+    invalid = await client.post(DAILY, headers=headers, json={"telegram_uploads": ["{}"]})
+    assert invalid.status_code == 422 and "Экспортируйте один чат" in invalid.json()["detail"][0]["msg"]
+    assert (await client.post(DAILY, headers=headers, json={"telegram_uploads": [upload]})).status_code == 202
+    result = (await client.get(DAILY, headers=headers)).json()
+    assert result["status"] == "ready"
+    assert result["report"][0]["received"] == 1
+    assert result["sources"][0]["title"] == "Закрытый тестовый канал"
+    card, = result["items"]
+    assert card["type"] == "hackathon"
+    assert card["event_end"].startswith(event_day.isoformat())
+    assert card["source_url"] == "https://t.me/c/1234567890/2"
+
+
+@pytest.mark.asyncio
 async def test_export_scans_past_noise_and_levels_filter_jobs_only(env):
     now = datetime.now(timezone.utc)
     client, headers = env["client"], env["student"]

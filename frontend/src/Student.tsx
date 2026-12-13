@@ -14,7 +14,7 @@ const website = (username: string): Source => ({ platform: "website", username }
 const offeredTypes = (Object.keys(types) as OpportunityType[]).filter(type => type !== "learning");
 const emptyProfileStatus = "Выбери курс и хотя бы один интерес, чтобы получить персональную подборку.";
 type View = "loading" | "sources" | "profile" | "daily";
-type SourceRow = { username: string; id: number; file?: File };
+type SourceRow = { username: string; id: number; file?: File; title?: string };
 
 function Setup({ step, children }: { step: "sources" | "profile"; children: ReactNode }) {
   return <div className="setup-grid">
@@ -42,7 +42,9 @@ function SourcesForm({ saved, preset, report, demo, aiAvailable, telegramAI, pre
   ));
   const [custom, setCustom] = useState(active.length > 0);
   const [rows, setRows] = useState<SourceRow[]>(() => (
-    (active.length ? active : [{ username: "" }]).map(({ username }, id) => ({ username, id }))
+    active.length ? active.map((source, id) => source.platform === "telegram_export"
+      ? { id, username: "", title: source.title } : { id, username: source.username })
+      : [{ id: 0, username: "" }]
   ));
   const [reading, setReading] = useState(false);
   const submitting = busy || reading;
@@ -66,7 +68,7 @@ function SourcesForm({ saved, preset, report, demo, aiAvailable, telegramAI, pre
       return { source, file };
     });
     const sources = entries.map(({ source }) => source).filter(source => source.username);
-    if (!sources.length) {
+    if (!sources.length && !entries.some(({ file }) => file)) {
       setError("Добавь хотя бы один источник.");
       return;
     }
@@ -79,17 +81,21 @@ function SourcesForm({ saved, preset, report, demo, aiAvailable, telegramAI, pre
       setError("Размер одного экспорта Telegram должен быть не больше 8 МБ.");
       return;
     }
-    if (entries.some(({ source, file }) => file && (!source.username || source.platform !== "telegram"))) {
-      setError("Укажи Telegram-источник для файла экспорта.");
+    if (entries.some(({ source, file }) => file && source.platform !== "telegram")) {
+      setError("Файл Telegram можно добавить в отдельной строке источника.");
       return;
     }
     setReading(true);
     try {
       const exports: [string, string][] = [];
+      const uploads: string[] = [];
       for (const { source, file } of entries) {
-        if (file) exports.push([source.username, await file.text()]);
+        if (!file) continue;
+        const contents = await file.text();
+        if (source.username) exports.push([source.username, contents]);
+        else uploads.push(contents);
       }
-      onStart({ sources, telegram_exports: Object.fromEntries(exports) });
+      onStart({ sources, telegram_exports: Object.fromEntries(exports), telegram_uploads: uploads });
     } catch (problem) {
       setError(message(problem));
     } finally {
@@ -112,11 +118,11 @@ function SourcesForm({ saved, preset, report, demo, aiAvailable, telegramAI, pre
         <label className="source-pack">
           <input type="radio" name="source-selection" checked={custom}
             onChange={() => { setCustom(true); setError(""); }} />
-          <span><strong>Свои источники</strong><small>Вставь ссылку или @username Telegram-канала. Для чата можно загрузить историю.</small></span>
+          <span><strong>Свои источники</strong><small>Вставь ссылку или загрузи файл истории Telegram.</small></span>
         </label>
       </fieldset>
       {custom && <div className="stack source-custom">
-        {rows.map(({ id, username, file }, index) => <div className="source-entry" key={id}>
+        {rows.map(({ id, username, file, title }, index) => <div className="source-entry" key={id}>
           <div className="source-row">
             <label>Ссылка или @username {rows.length > 1 && index + 1}
               <input value={username} autoCapitalize="none" spellCheck={false} placeholder="https://t.me/канал или @username" disabled={submitting}
@@ -125,9 +131,10 @@ function SourcesForm({ saved, preset, report, demo, aiAvailable, telegramAI, pre
             {rows.length > 1 && <button type="button" className="button remove-source" aria-label={`Удалить источник ${index + 1}`}
               disabled={submitting} onClick={() => setRows(current => current.filter(row => row.id !== id))}>×</button>}
           </div>
-          {!websiteSources.includes(username.trim().replace(/\/$/, "")) && <details className="export-options" open={file || failedTelegram.has(username) ? true : undefined}>
+          {!websiteSources.includes(username.trim().replace(/\/$/, "")) && <details className="export-options" open={file || title || failedTelegram.has(username) ? true : undefined}>
             <summary>Загрузить историю Telegram-чата</summary>
             <p className="muted">Открой чат в Telegram Desktop → ⋮ → Экспорт истории чата. Выбери JSON и отключи медиа.</p>
+            <p className="muted">{title ? `Загрузи файл «${title}» повторно.` : "Для загрузки файла поле ссылки можно оставить пустым."}</p>
             {telegramAI && <p className="muted">Текст сообщений из файла будет отправлен в NVIDIA для разбора.</p>}
             <label className="export-field">Файл Telegram Desktop (.json, до 8 МБ)
               <input type="file" accept=".json,application/json" disabled={submitting}
@@ -276,6 +283,8 @@ function Picks({ daily, profile, tags, busy, onEdit, onRetry, onEditSources }: {
   onEdit: () => void; onRetry: () => void; onEditSources: () => void;
 }) {
   const failures = daily.classifier === "prepared" ? [] : daily.report.filter(item => item.status === "error");
+  const uploaded = daily.report.flatMap(item => item.status === "ok" && item.source?.platform === "telegram_export"
+    ? [{ source: item.source, received: item.received }] : []);
   const selectedTopics = tags.filter(tag => profile.interest_ids.includes(tag.id) && Object.hasOwn(topics, tag.code));
   const subtitle = {
     new: "Запускаем сбор публикаций…",
@@ -303,14 +312,17 @@ function Picks({ daily, profile, tags, busy, onEdit, onRetry, onEditSources }: {
         {selectedTopics.map(tag => <li key={tag.id}>{topics[tag.code]}</li>)}
       </ul>
     </section>
+    {uploaded.map(({ source, received }) => <p className="muted" key={source.username}>
+      {source.title || "История Telegram"} · Прочитано сообщений: {received}
+    </p>)}
     {failures.length > 0 && <ul className="source-warnings">
       {failures.map(({ source, reason }) => <li key={source.platform + source.username}>
-        <strong>{platforms[source.platform]} · {source.username}</strong> — {reason}
+        <strong>{source.title || `${platforms[source.platform]} · ${source.username}`}</strong> — {reason}
       </li>)}
     </ul>}
     <div className="picks-grid">{daily.items.map(item => <OpportunityCard key={item.id} item={item} />)}</div>
     <div className="page-actions">
-      {!daily.preset && failures.some(({ source }) => source.platform === "telegram") &&
+      {!daily.preset && failures.some(({ source }) => source.platform === "telegram" || source.platform === "telegram_export") &&
         <button className="button" disabled={busy} onClick={onEditSources}>Загрузить историю Telegram</button>}
       {(daily.status === "interrupted" || daily.classifier === "fallback" || failures.length > 0) && <button className="button" disabled={busy} onClick={onRetry}>Повторить сбор</button>}
     </div>
@@ -397,7 +409,8 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
   async function resumeDay(state: Daily, signal?: AbortSignal) {
     const saved: Collection | null = state.demo && state.demo_available ? { demo: true }
       : state.preset ? { preset: state.preset }
-        : state.sources.length ? { sources: state.sources } : null;
+        : state.sources.length && state.sources.every(source => source.platform !== "telegram_export")
+          ? { sources: state.sources } : null;
     if (state.status === "new" && saved) {
       await api("/student/daily", { method: "POST", body: saved, signal });
       state = await api<Daily>("/student/daily", { signal });
@@ -429,9 +442,15 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
       {view === "daily" && daily && <Picks daily={daily} profile={profile} tags={tags} busy={busy}
         onEdit={() => { setError(""); setView("profile"); }}
         onEditSources={() => { setError(""); setView("sources"); }}
-        onRetry={() => start(daily.demo ? {
-          demo: true, retry: true, use_ai: daily.ai_available && daily.classifier === "fallback",
-        } : daily.preset ? { preset: daily.preset, retry: true } : { sources: daily.sources, retry: true })} />}
+        onRetry={() => {
+          if (daily.sources.some(source => source.platform === "telegram_export")) {
+            setView("sources");
+            return;
+          }
+          start(daily.demo ? {
+            demo: true, retry: true, use_ai: daily.ai_available && daily.classifier === "fallback",
+          } : daily.preset ? { preset: daily.preset, retry: true } : { sources: daily.sources, retry: true });
+        }} />}
     </main>
   </>;
 }

@@ -127,7 +127,7 @@ SECTION_LABEL = re.compile(
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[А-ЯЁA-Z])")
 EVENT_MONTH_YEAR = r"\s+(?P<month>" + "|".join(MONTHS) + r")(?:\s+(?P<year>20\d{2}))?\b"
 EVENT_DAY = re.compile(
-    r"^\W*(?:когда\s*[:—–-]?\s*|дата\s+проведения\s*[:—–-]?\s*)"
+    r"^\W*(?:когда\s*[:—–-]?\s*|дата\s+проведения\s*[:—–-]?\s*|дата\s*[:—–-]\s*)"
     r"(?P<day>\d{1,2})(?:\s*[-–—]\s*(?P<last_day>\d{1,2}))?"
     + EVENT_MONTH_YEAR, re.I | re.M,
 )
@@ -278,7 +278,8 @@ def source_event_day(text, published):
 
 
 def extracted_card(raw, now, *, model_classified=False):
-    if not valid_url(raw.source_url):
+    metadata = raw.ingest_metadata or {}
+    if not valid_url(raw.source_url) and not (raw.source_type == "telegram" and metadata.get("telegram_export")):
         return None
     try:
         reviewed = ReviewedOpportunity.model_validate(raw.opportunity_review) if raw.opportunity_review else None
@@ -292,7 +293,6 @@ def extracted_card(raw, now, *, model_classified=False):
     contents = raw.raw_text.casefold()
     lines = [line.strip() for line in raw.raw_text.splitlines() if line.strip()]
     heading = lines[0] if lines else ""
-    metadata = raw.ingest_metadata or {}
     published = utc(raw.source_published_at)
     if (not model_classified and CLOSED.search(contents)) or metadata.get("registration") in ("closed", "cancelled", "not_started"):
         return None
@@ -413,7 +413,7 @@ def student_post_id(source_type: str, external_id: str | None, url: str | None) 
 class StudentOpportunity:
     id: int
     card: ReviewedOpportunity
-    source_url: str
+    source_url: str | None
     published_at: datetime | None
     expires_at: datetime
     event_key: str | None

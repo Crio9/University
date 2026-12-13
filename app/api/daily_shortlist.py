@@ -30,6 +30,7 @@ from app.services.student_feed_cache import FeedBatch, get_batch, save_batch
 from app.services.student_opportunities import pick_students_cards, source_candidate, utc
 from app.services.student_sources import (
     DEFAULT_STUDENT_SOURCES, DONDEVCONF_URL, SourceUnavailable, StudentSource, read_student_source,
+    telegram_export_payload, telegram_export_source,
 )
 
 router = APIRouter(prefix="/student", tags=["student daily shortlist"])
@@ -38,7 +39,7 @@ logger = logging.getLogger(__name__)
 MAX_TELEGRAM_EXPORT_BYTES = 8 * 1024 * 1024
 TELEGRAM_AI_BATCH_SIZE = 8
 COLLECTION_GRACE = timedelta(seconds=65)
-DEFAULT_SOURCE_SELECTION = [source.model_dump() for source in DEFAULT_STUDENT_SOURCES]
+DEFAULT_SOURCE_SELECTION = [source.model_dump(exclude_none=True) for source in DEFAULT_STUDENT_SOURCES]
 
 
 class CollectionRequest(BaseModel):
@@ -48,11 +49,16 @@ class CollectionRequest(BaseModel):
     retry: bool = False
     use_ai: bool = False
     telegram_exports: dict[str, Annotated[str, Field(max_length=MAX_TELEGRAM_EXPORT_BYTES)]] = Field(default_factory=dict, max_length=3)
+    telegram_uploads: list[Annotated[str, Field(max_length=MAX_TELEGRAM_EXPORT_BYTES)]] = Field(default_factory=list, max_length=3)
 
     @model_validator(mode="after")
     def validate_sources(self):
-        if sum((self.demo, bool(self.sources), self.preset is not None)) != 1:
+        if sum((self.demo, bool(self.sources or self.telegram_uploads), self.preset is not None)) != 1:
             raise ValueError("Выберите готовый набор, свои источники или учебный пример")
+        if len(self.sources) + len(self.telegram_uploads) > 3:
+            raise ValueError("Выберите до трёх источников")
+        if any(source.platform == "telegram_export" for source in self.sources):
+            raise ValueError("Загрузите файл истории Telegram повторно.")
         self.sources = list({(source.platform, source.username): source for source in self.sources}.values())
         telegram_names = {source.username for source in self.sources if source.platform == "telegram"}
         self.telegram_exports = {
@@ -60,10 +66,19 @@ class CollectionRequest(BaseModel):
             for name, contents in self.telegram_exports.items()
         }
         if any(len(contents.encode("utf-8")) > MAX_TELEGRAM_EXPORT_BYTES
-               for contents in self.telegram_exports.values()):
+               for contents in [*self.telegram_exports.values(), *self.telegram_uploads]):
             raise ValueError("Экспорт Telegram должен быть не больше 8 МБ.")
         if not self.telegram_exports.keys() <= telegram_names:
             raise ValueError("У файла экспорта должен быть выбранный Telegram-источник")
+        for contents in self.telegram_uploads:
+            try:
+                source = telegram_export_source(telegram_export_payload(contents))
+            except SourceUnavailable as exc:
+                raise ValueError(str(exc)) from exc
+            if source.username in self.telegram_exports:
+                raise ValueError("Для каждого чата выберите один файл истории Telegram.")
+            self.sources.append(source)
+            self.telegram_exports[source.username] = contents
         if self.use_ai and not self.demo:
             raise ValueError("Режим разбора учебных постов доступен только для демо")
         return self
@@ -108,16 +123,17 @@ async def lock_student(db, user_id):
 
 
 async def fetch_report(source, export_text):
+    source_info = source.model_dump(exclude_none=True)
     try:
         async with asyncio.timeout(35):
             records = await read_student_source(source, export_text)
-        return {"source": source.model_dump(), "status": "ok", "received": len(records)}, records
+        return {"source": source_info, "status": "ok", "received": len(records)}, records
     except (TimeoutError, SourceUnavailable) as exc:
         reason = "Источник не ответил вовремя" if isinstance(exc, TimeoutError) else str(exc)
     except Exception as exc:
         logger.warning("Could not read student source %s: %s", source.platform, type(exc).__name__)
         reason = "Источник недоступен"
-    return {"source": source.model_dump(), "status": "error", "reason": reason}, []
+    return {"source": source_info, "status": "error", "reason": reason}, []
 
 
 async def classify_telegram_batches(records, *, budget=None, rpm=None):
@@ -261,7 +277,7 @@ async def start_daily(
         raise HTTPException(503, "NVIDIA не настроен на этом стенде")
     now = datetime.now(timezone.utc)
     day = moscow_day(now)
-    sources = [source.model_dump() for source in body.selected_sources()]
+    sources = [source.model_dump(exclude_none=True) for source in body.selected_sources()]
     await lock_student(db, user.id)
     run = await db.get(DailyShortlist, (user.id, day))
     prepared = await load_prepared_catalog(db, day, now) if settings.STUDENT_PREPARED_CATALOG and body.preset else None

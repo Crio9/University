@@ -25,12 +25,13 @@ export const jobLevels = {
   unknown: "Уровень не указан",
 };
 export type JobLevel = keyof typeof jobLevels;
-export type Platform = "telegram" | "vk" | "website";
+export type Platform = "telegram" | "telegram_export" | "vk" | "website";
 export type Reaction = "opened" | "clicked" | "dismissed" | "applied";
 export type Feedback = "dismissed" | "applied";
 
 export const platforms: Record<Platform, string> = {
   telegram: "Telegram",
+  telegram_export: "История Telegram",
   vk: "VK",
   website: "Сайт",
 };
@@ -38,6 +39,7 @@ export const platforms: Record<Platform, string> = {
 export interface Source {
   platform: Platform;
   username: string;
+  title?: string;
 }
 
 export interface Profile {
@@ -106,7 +108,7 @@ export interface Daily {
 
 export type Collection = { demo: true; retry?: boolean; use_ai?: boolean }
   | { preset: "default"; retry?: boolean }
-  | { sources: Source[]; retry?: boolean; telegram_exports?: Record<string, string> };
+  | { sources: Source[]; retry?: boolean; telegram_exports?: Record<string, string>; telegram_uploads?: string[] };
 
 type RequestOptions = {
   method?: "GET" | "POST" | "PUT";
@@ -137,6 +139,11 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   }
   if (response.status === 401) throw new Error("Проверь почту и пароль или войди заново.");
   if (response.status === 429) throw new Error("Слишком много запросов. Попробуй через минуту.");
+  if (path === "/student/daily" && response.status === 422 && Array.isArray(result?.detail)) {
+    const issues: { type?: string; msg?: string }[] = result.detail;
+    const validation = issues.find(issue => issue?.type === "value_error" && typeof issue.msg === "string");
+    if (validation?.msg) throw new Error(validation.msg.replace(/^Value error, /, ""));
+  }
   throw new Error(typeof result?.detail === "string" ? result.detail : "Проверь введённые данные и попробуй снова.");
 }
 

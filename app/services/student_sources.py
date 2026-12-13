@@ -30,6 +30,8 @@ HH_QUERIES = (
     "стажировка AND (разработчик OR аналитик OR DevOps)",
 )
 VK_USERNAME = re.compile(r"[a-z0-9][a-z0-9_.-]{1,63}\Z")
+TELEGRAM_CHAT_ID = re.compile(r"[a-z_]{1,40}/[1-9][0-9]{0,19}\Z")
+TELEGRAM_LINKABLE_CHATS = {"public_channel", "private_channel", "public_supergroup", "private_supergroup"}
 
 
 class SourceUnavailable(Exception):
@@ -37,8 +39,9 @@ class SourceUnavailable(Exception):
 
 
 class StudentSource(BaseModel):
-    platform: Literal["telegram", "vk", "website"]
+    platform: Literal["telegram", "telegram_export", "vk", "website"]
     username: str
+    title: str | None = None
 
     @field_validator("username")
     @classmethod
@@ -47,6 +50,10 @@ class StudentSource(BaseModel):
 
     @model_validator(mode="after")
     def normalize(self):
+        if self.platform == "telegram_export":
+            if not TELEGRAM_CHAT_ID.fullmatch(self.username):
+                raise ValueError("Не удалось определить чат из экспорта Telegram")
+            return self
         if self.platform == "website":
             self.username = self.username.rstrip("/")
             if self.username not in STUDENT_WEBSITES:
@@ -91,7 +98,7 @@ def telegram_record(message: TelegramMessage):
     )
 
 
-def telegram_export(username: str, contents: str):
+def telegram_export_payload(contents: str) -> dict:
     try:
         payload = json.loads(contents.lstrip("\ufeff"))
     except (ValueError, RecursionError) as exc:
@@ -99,8 +106,23 @@ def telegram_export(username: str, contents: str):
     messages = payload.get("messages") if isinstance(payload, dict) else None
     if not isinstance(messages, list):
         raise SourceUnavailable("Экспортируйте один чат через меню «Экспорт истории чата»")
+    return payload
+
+
+def telegram_export_source(payload: dict) -> StudentSource:
+    chat_id, chat_type = payload.get("id"), payload.get("type")
+    key = f"{chat_type}/{chat_id}" if type(chat_id) is int and isinstance(chat_type, str) else ""
+    if not TELEGRAM_CHAT_ID.fullmatch(key):
+        raise SourceUnavailable("В JSON нет ID чата. Экспортируйте один чат через Telegram Desktop.")
+    name = payload.get("name")
+    title = name.strip()[:160] if isinstance(name, str) else ""
+    return StudentSource(platform="telegram_export", username=key, title=title or "История Telegram")
+
+
+def telegram_export(username: str, contents: str):
+    payload = telegram_export_payload(contents)
     parsed = []
-    for item in messages:
+    for item in payload["messages"]:
         if not isinstance(item, dict) or item.get("type") != "message":
             continue
         post_id, value = item.get("id"), item.get("text")
@@ -218,6 +240,22 @@ async def read_rksi():
 async def read_student_source(source: StudentSource, export_text: str | None = None):
     if source.platform == "telegram":
         return await read_telegram(source.username, export_text)
+    if source.platform == "telegram_export":
+        if export_text is None:
+            raise SourceUnavailable("Загрузите файл истории Telegram повторно.")
+        chat_type, chat_id = source.username.split("/")
+        records = []
+        for message in telegram_export(source.username, export_text):
+            record = telegram_record(message)
+            record.source_url = (
+                f"https://t.me/c/{chat_id}/{message.message_id}"
+                if chat_type in TELEGRAM_LINKABLE_CHATS else None
+            )
+            record.ingest_metadata["telegram_export"] = True
+            records.append(record)
+        if not records:
+            raise SourceUnavailable("В экспорте нет читаемых текстовых сообщений.")
+        return records
     if source.platform == "vk":
         raise SourceUnavailable("Чтение VK пока отложено. Выберите Telegram.")
     if source.username == HH_ROSTOV_URL:
