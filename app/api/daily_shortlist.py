@@ -13,14 +13,13 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.opportunities import student_preferences
 from app.core.config import settings
 from app.db.database import get_db
 from app.dependencies.auth import require_roles
 from app.models import DailyShortlist, ShortlistFeedback, User
 from app.services.prepared_catalog import PREPARED_RUN_TOKEN, load_prepared_catalog
 from app.services.processing import get_processing_session_factory
-from app.services.profiles import opportunity_profile_complete
+from app.services.profiles import opportunity_profile_complete, student_preferences
 from app.services.publication import MOSCOW
 from app.services.shortlist_demo import EXAMPLES, demo_records
 from app.services.student_classifier import (

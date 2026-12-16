@@ -21,6 +21,13 @@ def opportunity_profile_complete(course, topics) -> bool:
     return course is not None and not OPPORTUNITY_TOPICS.isdisjoint(topics)
 
 
+async def student_preferences(db, user_id):
+    profile = await db.get(StudentProfile, user_id)
+    topics = set(await db.scalars(select(Tag.code).join(student_interests, student_interests.c.tag_id == Tag.id)
+                                  .where(student_interests.c.student_id == user_id)))
+    return profile, topics
+
+
 async def read_profile(db: AsyncSession, current_user: User) -> dict:
     profile_data = {}
     if current_user.role == "student":

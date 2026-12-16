@@ -9,13 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
 from app.dependencies.auth import require_roles
-from app.models import RawContent, StudentProfile, Tag
-from app.models.student_interest import student_interests
+from app.models import RawContent
 from app.schemas.opportunity import OpportunityFields, ReviewedOpportunity, OpportunityType
 from app.services.announcement_identity import announcement_key, event_key
 from app.services import classification
 from app.services.processing import awaiting_classification
-from app.services.profiles import opportunity_profile_complete
+from app.services.profiles import opportunity_profile_complete, student_preferences
 from app.services.publication import active, automatic_publication_reasons, publication_error
 from app.services.student_opportunities import match, serialize
 
@@ -121,13 +120,6 @@ async def active_records(db, now):
         if key not in records or rank < records[key][0]:
             records[key] = (rank, raw, card)
     return records
-
-
-async def student_preferences(db, user_id):
-    profile = await db.get(StudentProfile, user_id)
-    topics = set(await db.scalars(select(Tag.code).join(student_interests, student_interests.c.tag_id == Tag.id)
-                                  .where(student_interests.c.student_id == user_id)))
-    return profile, topics
 
 
 @router.get("/opportunities")
