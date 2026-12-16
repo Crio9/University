@@ -81,7 +81,7 @@ jobs:
           async def verify():
               async with engine.connect() as conn:
                   for table in ('users', 'posts', 'raw_contents', 'universities',
-                                'study_groups', 'schedule_entries', 'staff_schedule_groups'):
+                                'study_groups', 'prepared_student_catalog'):
                       count = (await conn.execute(text(f'SELECT count(*) FROM {table}'))).scalar_one()
                       print(f'{table}: {count} rows')
                   version = (await conn.execute(text('SELECT version_num FROM alembic_version'))).scalar_one()
@@ -132,8 +132,7 @@ jobs:
           paths = doc['paths']
           for endpoint in (
               '/api/v1/universities', '/api/v1/posts/feed',
-              '/api/v1/schedule/me', '/api/v1/schedule/group',
-              '/api/v1/appeals/me', '/api/v1/appeals/{appeal_id}/status',
+              '/api/v1/student/daily', '/api/v1/student/daily/feedback',
               '/api/v1/ingest/sync',
           ):
               assert endpoint in paths, endpoint
