@@ -11,9 +11,6 @@ def hash_password(password: str) -> str:
     return bcrypt.hashpw(pwd_bytes, bcrypt.gensalt()).decode("utf-8")
 
 
-get_pass_hash = hash_password
-
-
 def verify_password(password: str, hashed: str) -> bool:
     pwd_bytes = password.encode("utf-8")[:72]
     return bcrypt.checkpw(pwd_bytes, hashed.encode("utf-8"))
@@ -32,6 +29,3 @@ def decode_token(token: str) -> dict | None:
         return jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
     except JWTError:
         return None
-
-
-decode_access_token = decode_token
