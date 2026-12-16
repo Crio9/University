@@ -4,7 +4,7 @@ import pytest
 
 from app.models import RawContent
 from app.services.student_opportunities import extracted_card, vacancy_levels
-from app.services.student_sources import RKSI_URL, SourceUnavailable, StudentSource, vk_records
+from app.services.student_sources import RKSI_URL, StudentSource
 
 
 NOW = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)
@@ -52,22 +52,8 @@ def test_rksi_page_remains_expired_even_with_apply_link():
                                ends_at="2026-04-05T23:59:59+03:00"), NOW) is None
 
 
-def test_vk_has_stable_per_post_url_and_source_links():
-    rows = vk_records({"response": {"items": [{
-        "id": 8, "owner_id": -77, "date": 1796813000, "text": "Вакансия Backend",
-        "attachments": [{"type": "link", "link": {"url": "https://example.org/apply"}}],
-    }]}})
-    assert rows[0].external_id == "-77_8"
-    assert rows[0].source_url == "https://vk.com/wall-77_8"
-    assert rows[0].ingest_metadata["links"] == ["https://example.org/apply"]
+def test_vk_source_names_remain_accepted():
     assert StudentSource(platform="vk", username="https://vk.ru/HACKRND").username == "hackrnd"
-
-
-@pytest.mark.parametrize("code,label", [(5, "отклонил токен"), (27, "запретил"), (29, "ограничил частоту")])
-def test_vk_explains_common_api_failures_without_echoing_credentials(code, label):
-    with pytest.raises(SourceUnavailable, match=label) as caught:
-        vk_records({"error": {"error_code": code, "request_params": [{"key": "access_token", "value": "secret"}]}})
-    assert "secret" not in str(caught.value)
 
 
 @pytest.mark.parametrize("role,levels", [

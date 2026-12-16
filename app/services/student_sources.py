@@ -12,12 +12,10 @@ import httpx
 from bs4 import BeautifulSoup
 from pydantic import BaseModel, field_validator, model_validator
 
-from app.core.config import settings
 from app.schemas.raw_content import RawContentCreate
 from app.services.publication import MONTHS, MOSCOW, source_datetime
 from app.services.telegram_source import TelegramFetchError, TelegramMessage, clean_channel, fetch_channel_messages
 
-LIMIT = 25
 RKSI_URL = "https://rksi.ru/umirhack2026"
 HH_ROSTOV_URL = "https://hh.ru/search/vacancy/rss?area=76"
 DONDEVCONF_URL = "https://ddconf.ru/dondevconf-code"
@@ -158,57 +156,6 @@ async def read_telegram(username, export_text=None):
             raise SourceUnavailable("Telegram не даёт публичную ленту этого источника. "
                                     "Загрузите JSON из Telegram Desktop или выберите публичный канал.") from exc
     return [telegram_record(message) for message in messages]
-
-
-def vk_records(payload):
-    if not isinstance(payload, dict) or not isinstance(payload.get("response"), dict):
-        error = payload.get("error") if isinstance(payload, dict) else None
-        code = error.get("error_code") if isinstance(error, dict) else None
-        if code == 5:
-            raise SourceUnavailable("VK отклонил токен (код 5). Проверьте VK_ACCESS_TOKEN.")
-        if code in (7, 15, 27):
-            raise SourceUnavailable(f"VK запретил чтение стены (код {code}). Проверьте тип токена и доступ к сообществу.")
-        if code in (6, 29):
-            raise SourceUnavailable(f"VK ограничил частоту запросов (код {code}). Повторите сбор позже.")
-        raise SourceUnavailable("VK не предоставил доступ к стене сообщества")
-    items = payload["response"].get("items")
-    if not isinstance(items, list):
-        raise SourceUnavailable("VK вернул неизвестный формат стены")
-    records = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        owner, post, timestamp = (item.get(key) for key in ("owner_id", "id", "date"))
-        contents = item.get("text")
-        if not (isinstance(owner, int) and owner < 0 and isinstance(post, int)
-                and isinstance(timestamp, int) and isinstance(contents, str) and contents.strip()):
-            continue
-        links = [str(attachment["link"]["url"]) for attachment in item.get("attachments", [])
-                 if attachment.get("type") == "link" and attachment.get("link", {}).get("url")]
-        records.append(RawContentCreate(
-            source_type="vk", external_id=f"{owner}_{post}", raw_text=contents[:20000],
-            source_url=f"https://vk.com/wall{owner}_{post}",
-            source_published_at=datetime.fromtimestamp(timestamp, timezone.utc),
-            ingest_metadata={"links": links},
-        ))
-    if items and not records and all(isinstance(item, dict) and item.get("owner_id", 0) > 0 for item in items):
-        raise SourceUnavailable("Укажите сообщество VK")
-    return records
-
-
-async def read_vk(username):
-    if not settings.VK_ACCESS_TOKEN:
-        raise SourceUnavailable("Для чтения стены VK настройте VK_ACCESS_TOKEN")
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.post("https://api.vk.com/method/wall.get", data={
-                "domain": username, "count": LIMIT, "filter": "owner",
-                "v": "5.199", "access_token": settings.VK_ACCESS_TOKEN,
-            })
-            response.raise_for_status()
-            return vk_records(response.json())
-    except (httpx.HTTPError, ValueError) as exc:
-        raise SourceUnavailable("Не удалось прочитать стену VK") from exc
 
 
 async def read_rksi():

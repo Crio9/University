@@ -254,28 +254,3 @@ async def load_canonical_names(db: AsyncSession) -> CanonicalNames:
         _remember_db_name(groups, row.name, row.code)
 
     return CanonicalNames(faculties=faculties, programs=programs, groups=groups)
-
-
-def match_canonical(
-    values: list[str], candidates: dict[str, list[str]]
-) -> list[str] | None:
-    """Map requested audience values to canonical display names.
-
-    Returns ``None`` when at least one requested value is unknown or ambiguous
-    (matches several canonical entities). A partially resolved list is never
-    returned: dropping a value would silently broaden the audience.
-    """
-    resolved: list[str] = []
-    for value in values:
-        key = audience_key(value)
-        matches = [
-            name
-            for name, aliases in candidates.items()
-            if key == name or key in {audience_key(alias) for alias in aliases}
-        ]
-        if len(matches) != 1:
-            return None
-        display = candidates[matches[0]][0]
-        if display not in resolved:
-            resolved.append(display)
-    return resolved
