@@ -14,6 +14,20 @@ bash scripts/start-demo.sh
 
 Скрипт подготовит базу и напечатает адрес. Откройте его в браузере и войдите под демо-студентом из файла, путь к которому напечатает скрипт. Можно также зарегистрировать отдельный аккаунт.
 
-[Проверка MVP и настройка источников](docs/mvp-first.md) · [Локальный стенд, аккаунты и роли](docs/student-demo.md) · [Публикация по HTTPS и обновление каталога](docs/deploy-free.md)
+[Локальные аккаунты и роли](docs/student-demo.md) · [Подготовка каталога и запуск на Render](docs/deploy-prepared-catalog.md)
 
-Для разработчиков — [устройство проекта и стек](docs/SUMMARY.md) и [аудит готовности к пилоту](docs/AUDIT.md).
+## Где искать код
+
+| Что нужно понять | Где смотреть |
+| --- | --- |
+| Запросы со страницы студента | `frontend/src/Student.tsx` и `frontend/src/api.ts` |
+| Маршруты FastAPI | `app/api/router.py` |
+| Запуск и выдача подборки | `app/api/daily_shortlist.py` |
+| Сбор из источников и классификация | `app/services/shortlist_collection.py` |
+| Снимок готового каталога | `scripts/prepare_student_catalog.py` и `app/services/prepared_catalog.py` |
+| Предпочтения и ранжирование карточек | `app/services/profiles.py` и `app/services/student_opportunities.py` |
+| Таблицы и изменения PostgreSQL | `app/models/` и `alembic/versions/` |
+
+Для разбора одной карточки открой Network в браузере и найди `GET /api/v1/student/daily`. Обработчик читает профиль, выбирает готовый снимок или результат сбора и ранжирует карточки. Реакция уходит отдельным запросом на `POST /api/v1/student/daily/feedback`.
+
+[Устройство проекта](docs/SUMMARY.md) · [Исторический аудит пилота](docs/AUDIT.md)
