@@ -19,8 +19,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: Crio9/University
-          ref: feature/myuni-defense-scenarios
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
