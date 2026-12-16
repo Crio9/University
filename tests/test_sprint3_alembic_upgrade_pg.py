@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
 from app.core.config import settings
@@ -118,8 +118,8 @@ def test_upgrade_from_either_sprint3_branch_preserves_schedule_and_staff_grants(
                 RETURNING id
             """), {"review": json.dumps(archive)}).scalar_one()
 
-        command.upgrade(cfg, "head")
-        command.upgrade(cfg, "head")  # Reapplying must not erase data.
+        command.upgrade(cfg, "0014_prepared_student_catalog")
+        command.upgrade(cfg, "0014_prepared_student_catalog")  # Reapplying is safe.
 
         with scoped_engine.connect() as connection:
             heads = connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
@@ -155,6 +155,26 @@ def test_upgrade_from_either_sprint3_branch_preserves_schedule_and_staff_grants(
             """), {"staff_id": staff_id}).mappings().one()
             assert grant["study_group_id"] == linked["study_group_id"]
             assert grant["group_key"] == group_key
+        with scoped_engine.begin() as connection:
+            connection.execute(text("""
+                INSERT INTO prepared_student_catalog (id, prepared_at, candidates, report)
+                VALUES (1, now(), '[]', '[]')
+            """))
+
+        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "head")
+        with scoped_engine.connect() as connection:
+            tables = set(inspect(connection).get_table_names(schema=schema))
+            assert tables.isdisjoint({
+                "user_saved_posts", "post_tags", "posts", "staff_schedule_groups",
+                "schedule_entries", "appeals",
+            })
+            assert connection.execute(text("SELECT count(*) FROM users")).scalar_one() == 2
+            assert connection.execute(text("SELECT count(*) FROM study_groups")).scalar_one() > 0
+            assert connection.execute(text("SELECT id FROM prepared_student_catalog")).scalar_one() == 1
+            assert connection.execute(text("""
+                SELECT opportunity_review FROM raw_contents WHERE id = :raw_id
+            """), {"raw_id": raw_id}).scalar_one() == archive
     finally:
         scoped_engine.dispose()
         try:
