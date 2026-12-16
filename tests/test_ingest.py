@@ -8,7 +8,6 @@ from app.core.security import create_access_token, hash_password
 from app.db.base import Base
 from app.db.database import get_db
 from app.main import app as fastapi_app
-from app.models.post import Post
 from app.models.raw_content import RawContent, RawContentStatus
 from app.models.user import User
 from app.services import classification
@@ -194,90 +193,6 @@ async def test_retry_without_classifier_keeps_pending(env):
     )
     assert response.status_code == 200
     assert response.json()["status"] == "pending"
-
-
-@pytest.mark.asyncio
-async def test_pipeline_creates_post_on_valid_classification(env, monkeypatch):
-    payload = {
-        "category": "OPPORTUNITY",
-        "tags": ["CAREER", "INTERNSHIP"],
-        "importance": "NORMAL",
-        "deadline": "2026-11-15T23:59:59",
-        "target_audience": {
-            "faculty": ["ФИТ"],
-            "program": [],
-            "course": [2],
-            "group": [],
-        },
-        "summary": "Стажировка для студентов ФИСТ.",
-        "confidence": 0.92,
-    }
-    monkeypatch.setattr(
-        classification, "get_classifier", lambda: _FakeClassifier(payload)
-    )
-
-    response = await env["client"].post(
-        "/api/v1/ingest/raw",
-        headers=env["staff"],
-        json={
-            "source_type": "telegram",
-            "external_id": "tg-1",
-            "raw_text": "VK приглашает студентов на стажировку.",
-        },
-    )
-    assert response.status_code == 201
-    assert response.json()["status"] == "processed"
-
-    async with env["Session"]() as session:
-        result = await session.execute(
-            select(Post).where(Post.raw_content_id == response.json()["id"])
-        )
-        post = result.scalar_one()
-        assert post.summary == "Стажировка для студентов ФИСТ."
-        assert abs(post.ai_confidence - 0.92) < 1e-9
-        assert post.importance == "standard"
-        assert post.target_faculty == "ФИТ"
-        assert post.target_course == 2
-        assert {tag.code for tag in post.tags} == {"CAREER", "INTERNSHIP"}
-
-
-@pytest.mark.asyncio
-async def test_pipeline_preserves_multiple_courses(env, monkeypatch):
-    payload = {
-        "category": "OPPORTUNITY",
-        "tags": ["CAREER"],
-        "importance": "NORMAL",
-        "summary": "Для 3–4 курса",
-        "target_audience": {
-            "faculty": [],
-            "program": [],
-            "course": [3, 4],
-            "group": [],
-        },
-        "confidence": 0.8,
-    }
-    monkeypatch.setattr(
-        classification, "get_classifier", lambda: _FakeClassifier(payload)
-    )
-
-    response = await env["client"].post(
-        "/api/v1/ingest/raw",
-        headers=env["staff"],
-        json={
-            "source_type": "manual",
-            "raw_text": "Для 3-4 курса",
-            "external_id": "amb-1",
-        },
-    )
-    assert response.json()["status"] == "processed"
-
-    async with env["Session"]() as session:
-        result = await session.execute(
-            select(Post).where(Post.raw_content_id == response.json()["id"])
-        )
-        post = result.scalar_one()
-        assert post.target_audience["course"] == [3, 4]
-        assert post.target_course is None
 
 
 @pytest.mark.asyncio

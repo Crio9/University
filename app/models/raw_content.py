@@ -3,7 +3,7 @@ from datetime import datetime
 
 from sqlalchemy import JSON, DateTime, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 
@@ -69,5 +69,3 @@ class RawContent(Base):
         onupdate=func.now(),
         nullable=False,
     )
-
-    post = relationship("Post", back_populates="raw_content", uselist=False)

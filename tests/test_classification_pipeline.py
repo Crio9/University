@@ -2,7 +2,7 @@ from app.core.dictionaries import CANONICAL_TAGS
 import pytest
 from sqlalchemy import func, select
 
-from app.models import Category, Post, RawContent, Tag
+from app.models import Category, RawContent, Tag
 from app.services import classification
 from tests.test_ai_classification import valid_result
 from tests.test_ingest import env, _FakeClassifier  # noqa: F401
@@ -38,7 +38,7 @@ from tests.test_ingest import env, _FakeClassifier  # noqa: F401
         (valid_result(summary=123), "failed"),
     ],
 )
-async def test_unsafe_classification_does_not_create_post(
+async def test_unclassified_sources_do_not_create_opportunities(
     env, monkeypatch, payload, expected_status
 ):
     monkeypatch.setattr(
@@ -53,21 +53,20 @@ async def test_unsafe_classification_does_not_create_post(
     assert r.json()["status"] == expected_status
     assert r.json()["processing_error"]
     async with env["Session"]() as db:
-        assert (await db.scalar(select(func.count()).select_from(Post))) == 0
+        assert (await db.scalar(select(func.count()).select_from(RawContent).where(RawContent.opportunity_review.is_not(None)))) == 0
         assert (await db.scalar(select(func.count()).select_from(Category))) == 5
         assert (await db.scalar(select(func.count()).select_from(Tag))) == len(CANONICAL_TAGS)
 
 
 @pytest.mark.asyncio
-async def test_retries_preserve_one_post_and_all_metadata(env, monkeypatch):
-    payload = valid_result(
-        target_audience={
-            "faculty": ["фист"],
-            "program": ["ПМИ"],
-            "course": [2, 3],
-            "group": ["ФИСТ-21"],
-        }
-    )
+async def test_retries_preserve_one_opportunity_and_all_metadata(env, monkeypatch):
+    payload = valid_result(opportunity={
+        "title": "Стажировка",
+        "summary": "Для студентов",
+        "type": "internship",
+        "kind": "open_call",
+        "courses": [2, 3],
+    })
     calls = []
 
     class Provider:
@@ -93,19 +92,10 @@ async def test_retries_preserve_one_post_and_all_metadata(env, monkeypatch):
     assert again.status_code == 201 and again.json()["id"] == raw_id
     assert calls == [raw_id]
     async with env["Session"]() as db:
-        post = (await db.scalars(select(Post))).one()
-        assert post.summary == payload["summary"]
-        assert post.ai_confidence == payload["confidence"]
-        assert post.raw_content_id == raw_id
-        assert post.target_audience == {
-            "faculty": ["ФИТ"],
-            "program": ["ПМИ"],
-            "course": [2, 3],
-            "group": ["ФИСТ-21"],
-        }
-        assert post.target_course is None
-        assert {tag.code for tag in post.tags} == {"CAREER", "INTERNSHIP"}
-        assert (await db.get(Category, post.category_id)).code == "OPPORTUNITY"
+        raw = await db.get(RawContent, raw_id)
+        assert raw.ai_result == payload
+        assert raw.opportunity_review["courses"] == [2, 3]
+        assert raw.opportunity_review["type"] == "internship"
 
 
 @pytest.mark.asyncio
@@ -122,7 +112,7 @@ async def test_provider_failure_is_saved_and_retry_recovers(env, monkeypatch):
     )
     assert r.json()["status"] == "failed"
     payload = valid_result(
-        target_audience={"faculty": [], "program": [], "course": [], "group": []}
+        opportunity={"title": "Стажировка", "type": "internship", "kind": "open_call"}
     )
     monkeypatch.setattr(
         classification, "get_classifier", lambda: _FakeClassifier(payload)

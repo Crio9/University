@@ -1,4 +1,4 @@
-"""Single idempotent RawContent -> validated classification -> canonical Post pipeline."""
+"""Classify imported source records for the opportunities catalog."""
 
 import json
 from datetime import datetime, timezone
@@ -8,20 +8,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models import Category, Post, RawContent, RawContentStatus, Tag, User
+from app.models import RawContent, RawContentStatus
 from app.schemas.ai_classification import AIClassificationResult
 from app.services.ai_classifier import AIProvider, NVIDIAAIProvider
-from app.services.audience import normalize_audience
 from app.services.publication import classify_publication
-from app.services.normalization import normalize_classification
-
-IMPORTANCE_MAP = {
-    "LOW": "low",
-    "NORMAL": "standard",
-    "HIGH": "high",
-    "CRITICAL": "critical",
-}
-
 
 class NeedsReview(ValueError):
     pass
@@ -81,14 +71,7 @@ async def process_raw_content(
     if locked is None:
         return raw
     raw = locked
-    existing = await db.scalar(select(Post.id).where(Post.raw_content_id == raw.id))
-    if existing is not None:
-        raw.status = RawContentStatus.PROCESSED.value
-        raw.processing_error = None
-        await db.flush()
-        return raw
-
-    if raw.opportunity_review is not None:
+    if raw.opportunity_review is not None or raw.status == RawContentStatus.PROCESSED.value:
         return raw
 
     classifier = get_classifier()
@@ -115,55 +98,7 @@ async def process_raw_content(
             raw.processed_at = datetime.now(timezone.utc)
             await db.flush()
             return raw
-        if (raw.ingest_metadata or {}).get("catalog_source"):
-            raise NeedsReview("No student opportunity identified")
-        normalized = await normalize_classification(result.model_dump(), db=db)
-        if normalized.category is None or not normalized.is_fully_resolved:
-            raise NeedsReview(
-                "Unresolved references: " + ", ".join(normalized.unresolved)
-            )
-        audience, unresolved = await normalize_audience(db, result.target_audience)
-        if unresolved:
-            raise NeedsReview("Unresolved audience: " + ", ".join(unresolved))
-        category = await db.scalar(
-            select(Category).where(Category.code == normalized.category)
-        )
-        tags = list(
-            (await db.scalars(select(Tag).where(Tag.code.in_(normalized.tags)))).all()
-        )
-        missing = set(normalized.tags) - {tag.code for tag in tags}
-        if category is None or missing:
-            raise NeedsReview("Canonical reference data is missing; run seed.py")
-        author_id = await db.scalar(
-            select(User.id)
-            .where(User.role.in_(["staff", "admin"]))
-            .order_by(User.id)
-            .limit(1)
-        )
-        if author_id is None:
-            raise NeedsReview("No staff/admin author is available")
-        # Keep a failed insert from invalidating the outer raw-content transaction.
-        async with db.begin_nested():
-            post = Post(
-                title=_derive_title(raw.raw_text),
-                content=raw.raw_text,
-                category_id=category.id,
-                author_id=author_id,
-                raw_content_id=raw.id,
-                summary=result.summary,
-                ai_confidence=result.confidence,
-                importance=IMPORTANCE_MAP[result.importance],
-                deadline=result.deadline,
-                target_audience=audience.model_dump(),
-                target_faculty=_single(audience.faculty),
-                target_program=_single(audience.program),
-                target_course=_single(audience.course),
-                tags=tags,
-            )
-            db.add(post)
-            await db.flush()
-        raw.status = RawContentStatus.PROCESSED.value
-        raw.processing_error = None
+        raise NeedsReview("No student opportunity identified")
     except NeedsReview as exc:
         raw.status = RawContentStatus.NEEDS_REVIEW.value
         raw.processing_error = str(exc)[:2000]
@@ -173,10 +108,6 @@ async def process_raw_content(
     raw.processed_at = datetime.now(timezone.utc)
     await db.flush()
     return raw
-
-
-def _single(values):
-    return values[0] if len(values) == 1 else None
 
 
 def _derive_title(text):

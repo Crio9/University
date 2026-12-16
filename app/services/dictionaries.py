@@ -12,14 +12,28 @@ intact.
 
 from __future__ import annotations
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.dictionaries import CANONICAL_CATEGORIES, CANONICAL_TAGS, DictionaryEntry
+from app.core.dictionaries import (
+    ALIASES, CANONICAL_CATEGORIES, CANONICAL_TAGS, CATEGORY_CODES, TAG_CODES,
+    DictionaryEntry, normalise_key,
+)
 from app.models.dictionaries import Category, Tag
-from app.models.post import Post, post_tags
 from app.models.student_interest import student_interests
-from app.services.normalization import canonical_code
+
+
+def _canonical_code(value: str) -> str | None:
+    """Map a raw string onto a canonical code, or return ``None``."""
+    if not value:
+        return None
+    key = normalise_key(value)
+    if not key:
+        return None
+    upper = value.strip().upper()
+    if upper in CATEGORY_CODES or upper in TAG_CODES:
+        return upper
+    return ALIASES.get(key)
 
 
 async def _sync_entry(
@@ -34,7 +48,7 @@ async def _sync_entry(
         if row.code == entry.code
         or (
             row.code is None
-            and (row.name == entry.name or canonical_code(row.name) == entry.code)
+            and (row.name == entry.name or _canonical_code(row.name) == entry.code)
         )
     ]
     row = next((row for row in candidates if row.code == entry.code), None)
@@ -46,37 +60,20 @@ async def _sync_entry(
         await db.flush()
         return
 
-    # Reconcile aliases without losing existing interests or post-tag links.
     for duplicate in candidates:
         if duplicate.id == row.id:
             continue
-        if model is Category:
-            await db.execute(
-                update(Post)
-                .where(Post.category_id == duplicate.id)
-                .values(category_id=row.id)
-            )
-        else:
-            for table, owner in (
-                (post_tags, "post_id"),
-                (student_interests, "student_id"),
-            ):
-                owners = list(
-                    await db.scalars(
-                        select(table.c[owner]).where(table.c.tag_id == duplicate.id)
-                    )
-                )
-                existing = set(
-                    await db.scalars(
-                        select(table.c[owner]).where(table.c.tag_id == row.id)
-                    )
-                )
-                for owner_id in owners:
-                    if owner_id not in existing:
-                        await db.execute(
-                            table.insert().values({owner: owner_id, "tag_id": row.id})
-                        )
-                await db.execute(delete(table).where(table.c.tag_id == duplicate.id))
+        if model is Tag:
+            links = student_interests
+            owners = set(await db.scalars(
+                select(links.c.student_id).where(links.c.tag_id == duplicate.id)
+            ))
+            existing = set(await db.scalars(
+                select(links.c.student_id).where(links.c.tag_id == row.id)
+            ))
+            for student_id in owners - existing:
+                await db.execute(links.insert().values(student_id=student_id, tag_id=row.id))
+            await db.execute(delete(links).where(links.c.tag_id == duplicate.id))
         await db.delete(duplicate)
         await db.flush()
 

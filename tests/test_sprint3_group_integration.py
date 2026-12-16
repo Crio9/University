@@ -1,27 +1,19 @@
-"""Regression coverage missing in the initial sprint3 merge.
-
-A linked profile may retain legacy strings; Feed must use its StudyGroup.
-"""
+"""Linked student profiles use the canonical study group."""
 import pytest
 from sqlalchemy import select
 
-from app.models.dictionaries import Category
-from app.models.post import Post
 from app.models.profile import StudentProfile
 from app.models.university import Faculty, StudyGroup, StudyProgram, University
 from app.models.user import User
-from app.services.audience import normalize_audience
 from app.services.university import load_profile, student_context
 from tests.test_ingest import env  # noqa: F401 - shared SQLite API fixture
 
 
 @pytest.mark.asyncio
-async def test_linked_student_feed_uses_orm_group_and_canonical_names(env):
+async def test_linked_student_profile_uses_orm_group(env):
     async with env["Session"]() as db:
         student = await db.scalar(select(User).where(User.email == "student@uni.test"))
-        staff = await db.scalar(select(User).where(User.email == "staff@uni.test"))
-        news = await db.scalar(select(Category).where(Category.code == "NEWS"))
-        assert student is not None and staff is not None and news is not None
+        assert student is not None
 
         # Emulate an already-applied migration where FIST is called ФИСТ,
         # whereas app/core/university.py calls the same code ФИТ.
@@ -43,20 +35,7 @@ async def test_linked_student_feed_uses_orm_group_and_canonical_names(env):
         profile.study_group = "СТАРАЯ ГРУППА"
         profile.course = 2
 
-        item = Post(
-            title="Объявление для группы",
-            content="Важная новость",
-            category_id=news.id,
-            author_id=staff.id,
-            importance="standard",
-            target_audience={
-                "faculty": ["ФИТ"], "program": ["ПМИ"],
-                "course": [2], "group": ["ИВТ-31"],
-            },
-        )
-        db.add(item)
         await db.commit()
-        post_id = item.id
 
     async with env["Session"]() as db:
         profile = await load_profile(db, student_id)
@@ -66,16 +45,6 @@ async def test_linked_student_feed_uses_orm_group_and_canonical_names(env):
         context = student_context(profile)
         assert context.faculty == "ФИТ"
         assert context.group == "ИВТ-31"
-        normalized, unresolved = await normalize_audience(db, {
-            "faculty": ["ФИСТ"], "program": [], "course": [], "group": [],
-        })
-        assert unresolved == []
-        assert normalized.faculty == ["ФИТ"]
-
-    feed = await env["client"].get("/api/v1/posts/feed", headers=env["student"])
-    assert feed.status_code == 200, feed.text
-    assert [item["id"] for item in feed.json()] == [post_id]
-
     me = await env["client"].get("/api/v1/profile/me", headers=env["student"])
     assert me.status_code == 200, me.text
     assert me.json()["profile"]["faculty"] == "ФИТ"

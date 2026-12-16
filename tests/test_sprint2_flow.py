@@ -14,7 +14,7 @@ from app.core.security import create_access_token
 from app.db.base import Base
 from app.db.database import get_db
 from app.main import app
-from app.models import Category, Post, RawContent, StudentProfile, Tag, User
+from app.models import RawContent, StudentProfile, Tag, User
 from app.models.student_interest import student_interests
 from app.services import classification
 from app.services.ai_classifier import MockAIProvider
@@ -101,12 +101,7 @@ async def flow_env(request, monkeypatch):
         app.dependency_overrides[get_processing_session_factory] = lambda: Session
         provider = MockAIProvider(
             valid_result(
-                target_audience={
-                    "faculty": ["ИОТ", "ФИТ"],
-                    "program": [],
-                    "course": [3, 4],
-                    "group": [],
-                }
+                opportunity={"title": "Стажировка", "type": "internship", "kind": "open_call"},
             )
         )
         # Exercise the real configuration -> RawContent adapter -> domain pipeline wiring.
@@ -136,7 +131,7 @@ async def flow_env(request, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_telegram_ai_feed_save_flow(flow_env):
+async def test_telegram_import_classifies_once(flow_env):
     env = flow_env
     client = env["client"]
     payload = {
@@ -154,32 +149,10 @@ async def test_telegram_ai_feed_save_flow(flow_env):
     assert first.status_code == 200 and first.json()["inserted"] == 1
     async with env["Session"]() as db:
         raw = (await db.scalars(select(RawContent))).one()
-        post = (await db.scalars(select(Post))).one()
-        post_id, raw_id = post.id, raw.id
+        raw_id = raw.id
         assert raw.status == "processed"
         assert raw.ai_result["confidence"] == 0.93
-        assert post.raw_content_id == raw_id
-        assert post.summary == env["provider"].result["summary"]
-        assert post.ai_confidence == 0.93
-        assert post.target_audience["faculty"] == ["ИОТ", "ФИТ"]
-        assert post.target_audience["course"] == [3, 4]
-        assert post.target_faculty is None and post.target_course is None
-        assert (await db.get(Category, post.category_id)).code == "OPPORTUNITY"
-        assert {t.code for t in post.tags} == {"CAREER", "INTERNSHIP"}
-    for name in env["users"]:
-        response = await client.get("/api/v1/posts/feed", headers=env["users"][name])
-        assert response.status_code == 200
-        assert (post_id in {p["id"] for p in response.json()}) == (
-            name in {"iot3", "iot4", "fit3", "alias3"}
-        )
-    saved = await client.post(
-        f"/api/v1/posts/{post_id}/save", headers=env["users"]["iot3"]
-    )
-    assert saved.status_code == 200 and saved.json()["is_saved"] is True
-    assert saved.json()["target_audience"]["course"] == [3, 4]
-    listing = await client.get("/api/v1/posts/saved", headers=env["users"]["iot3"])
-    assert [p["id"] for p in listing.json()] == [post_id]
-    assert listing.json()[0]["is_saved"] is True
+        assert raw.opportunity_review["type"] == "internship"
     second = await client.post(
         "/api/v1/ingest/import", headers=env["staff"], json=payload
     )
@@ -189,35 +162,6 @@ async def test_telegram_ai_feed_save_flow(flow_env):
     )
     assert retry.status_code == 200 and retry.json()["status"] == "processed"
     assert env["provider"].calls == 1
-
-
-@pytest.mark.asyncio
-async def test_group_targeting_is_enforced(flow_env):
-    env = flow_env
-    env["provider"].result = valid_result(
-        category="ACADEMIC",
-        tags=["EXAM"],
-        target_audience={
-            "faculty": [],
-            "program": [],
-            "course": [],
-            "group": ["ИВТ-31", "ИВТ-41"],
-        },
-    )
-    r = await env["client"].post(
-        "/api/v1/ingest/import",
-        headers=env["staff"],
-        json={
-            "channel": "dstu_live",
-            "messages": [
-                {"message_id": 20002, "text": "Перенос экзамена для ИВТ-31 и ИВТ-41."}
-            ],
-        },
-    )
-    assert r.status_code == 200
-    for name in env["users"]:
-        feed = await env["client"].get("/api/v1/posts/feed", headers=env["users"][name])
-        assert bool(feed.json()) == (name in {"iot3", "iot4"})
 
 
 @pytest.mark.asyncio
@@ -232,38 +176,6 @@ async def test_existing_pending_queue_can_be_processed(flow_env):
     assert r.status_code == 200 and r.json()["queued"] == 1
     async with env["Session"]() as db:
         assert (await db.get(RawContent, raw_id)).status == "processed"
-
-
-@pytest.mark.asyncio
-async def test_manual_edit_preserves_group_restrictions(flow_env):
-    env = flow_env
-    category_id = None
-    async with env["Session"]() as db:
-        category_id = await db.scalar(
-            select(Category.id).where(Category.code == "ACADEMIC")
-        )
-    audience = {"faculty": [], "program": [], "course": [3, 4], "group": ["ИВТ-31"]}
-    created = await env["client"].post(
-        "/api/v1/posts",
-        headers=env["staff"],
-        json={
-            "title": "Manual",
-            "content": "Text",
-            "category_id": category_id,
-            "target_audience": audience,
-        },
-    )
-    assert created.status_code == 201
-    post_id = created.json()["id"]
-    changed = await env["client"].put(
-        f"/api/v1/posts/{post_id}", headers=env["staff"], json={"target_course": 3}
-    )
-    assert changed.status_code == 200
-    assert changed.json()["target_audience"] == dict(audience, course=[3])
-    assert changed.json()["target_course"] == 3
-    for name in ["iot3", "iot4", "alias3"]:
-        feed = await env["client"].get("/api/v1/posts/feed", headers=env["users"][name])
-        assert bool(feed.json()) == (name == "iot3")
 
 
 @pytest.mark.asyncio
@@ -284,12 +196,12 @@ async def test_invalid_background_result_remains_in_raw_queue(flow_env):
     )
     assert len(raw.json()) == 1 and raw.json()[0]["processing_error"]
     async with env["Session"]() as db:
-        assert await db.scalar(select(func.count()).select_from(Post)) == 0
+        assert await db.scalar(select(func.count()).select_from(RawContent).where(RawContent.opportunity_review.is_not(None))) == 0
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("flow_env", ["postgres"], indirect=True)
-async def test_concurrent_processing_creates_one_post(flow_env):
+async def test_concurrent_processing_classifies_once(flow_env):
     env = flow_env
     async with env["Session"]() as db:
         raw = RawContent(source_type="manual", raw_text="Concurrent processing")
@@ -306,7 +218,7 @@ async def test_concurrent_processing_creates_one_post(flow_env):
     await asyncio.gather(*(run() for _ in range(8)))
     assert env["provider"].calls == 1
     async with env["Session"]() as db:
-        assert await db.scalar(select(func.count()).select_from(Post)) == 1
+        assert await db.scalar(select(func.count()).select_from(RawContent).where(RawContent.opportunity_review.is_not(None))) == 1
 
 
 @pytest.mark.asyncio
@@ -330,4 +242,4 @@ async def test_concurrent_manual_imports_share_one_classification(flow_env):
     assert env["provider"].calls == 1
     async with env["Session"]() as db:
         assert await db.scalar(select(func.count()).select_from(RawContent)) == 1
-        assert await db.scalar(select(func.count()).select_from(Post)) == 1
+        assert await db.scalar(select(func.count()).select_from(RawContent).where(RawContent.opportunity_review.is_not(None))) == 1
