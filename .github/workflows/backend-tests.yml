@@ -8,12 +8,14 @@ on:
       - feature/nvidia-ai-classifier
       - codex/llm-ingestion-integration
       - develop
+      - future-main
       - sprint3
       - sprint3-merge
       - release-backend
   pull_request:
     branches:
       - develop
+      - future-main
       - sprint3
       - sprint3-merge
       - release-backend
