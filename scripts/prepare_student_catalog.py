@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.api.daily_shortlist import classify_telegram_batches
+from app.services.shortlist_collection import classify_telegram_batches
 from app.core.config import settings
 from app.db.database import AsyncSessionLocal, engine
 from app.services.career_pages import (

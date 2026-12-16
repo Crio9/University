@@ -66,7 +66,7 @@ async def test_daily_distinguishes_partial_error_and_empty_results(env, monkeypa
             raise SourceUnavailable("Превью недоступно")
         return []
 
-    monkeypatch.setattr("app.api.daily_shortlist.read_student_source", fetch)
+    monkeypatch.setattr("app.services.shortlist_collection.read_student_source", fetch)
     client, headers = env["client"], env["student"]
     async with env["Session"]() as db:
         topic = await db.scalar(select(Tag.id).where(Tag.code == "BACKEND"))
@@ -110,7 +110,7 @@ async def test_live_nvidia_adds_an_event_topic_and_leaves_chat_text_local(env, m
         return {"matches": [{"topic": "DEVOPS", "published_topic": "Инфраструктура и деплой"}]}
 
     monkeypatch.setattr(daily_shortlist.settings, "NVIDIA_API_KEY", "test-token")
-    monkeypatch.setattr(daily_shortlist, "read_student_source", fetch)
+    monkeypatch.setattr("app.services.shortlist_collection.read_student_source", fetch)
     monkeypatch.setattr("app.services.student_classifier.NVIDIAAIProvider.complete_json", complete_json)
 
     client, headers = env["client"], env["student"]
@@ -162,7 +162,7 @@ async def test_default_preset_reads_all_six_sources_and_keeps_the_manual_limit(e
     async def fetch(source, export_text=None):
         return []
 
-    monkeypatch.setattr(daily_shortlist, "read_student_source", fetch)
+    monkeypatch.setattr("app.services.shortlist_collection.read_student_source", fetch)
     client, headers = env["client"], env["student"]
     async with env["Session"]() as db:
         topic = await db.scalar(select(Tag.id).where(Tag.code == "BACKEND"))
@@ -237,8 +237,8 @@ async def test_live_telegram_ai_supplies_topics_before_keyword_filter(env, monke
         batches.append([post.external_id for post in posts])
         return {0: StudentProposal(kind="open_call", type="event", topics=["BACKEND"], priority=3)}
 
-    monkeypatch.setattr(daily_shortlist, "read_student_source", read)
-    monkeypatch.setattr(daily_shortlist, "classify_telegram_batch", classify)
+    monkeypatch.setattr("app.services.shortlist_collection.read_student_source", read)
+    monkeypatch.setattr("app.services.shortlist_collection.classify_telegram_batch", classify)
     client, headers = env["client"], env["student"]
     async with env["Session"]() as db:
         topic = await db.scalar(select(Tag.id).where(Tag.code == "BACKEND"))
@@ -300,7 +300,7 @@ async def test_default_prepared_catalog_works_without_fetching_or_process_cache(
     async def fail_if_fetched(*_):
         pytest.fail("A prepared catalog must not fetch sources")
 
-    monkeypatch.setattr(daily_shortlist, "read_student_source", fail_if_fetched)
+    monkeypatch.setattr("app.services.shortlist_collection.read_student_source", fail_if_fetched)
     client, headers = env["client"], env["student"]
     state = (await client.get(DAILY, headers=headers)).json()
     assert state["prepared_available"] and state["preset"] == "default"
