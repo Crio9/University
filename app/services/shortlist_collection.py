@@ -36,13 +36,13 @@ async def collect_daily(user_id, day, token, body):
     ))
     reports = [report for report, _ in results]
     posts = {post.external_id: post for _, batch in results for post in batch}
-    cards, missing = await classify_posts(list(posts.values()))
+    cards, missing = await classify_posts(list(posts.values()), run_id=token)
     if missing:
         reports.append({
             "source": None,
             "status": "error",
             "fatal": missing == len(posts),
-            "reason": f"NVIDIA не разобрала {missing} из {len(posts)} публикаций. Можно повторить сбор.",
+            "reason": f"Нет результата NVIDIA для {missing} из {len(posts)} публикаций. Можно повторить сбор.",
         })
     # The token guards against a previous job overwriting a newer request.
     async with AsyncSessionLocal.begin() as db:
