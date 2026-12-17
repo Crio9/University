@@ -17,7 +17,7 @@ fail() {
 [[ -f "$root/compose.yaml" ]] || fail "Файл Compose не найден: $root/compose.yaml"
 [[ "$project" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || fail "Недопустимое имя проекта: $project"
 if [[ -z ${MYUNI_DEMO_ENV_FILE:-} && -f "$root/.env.demo" ]]; then
-  fail "Обнаружена прежняя конфигурация .env.demo. Перенесите её по инструкции docs/student-demo.md."
+  fail "Обнаружена прежняя конфигурация .env.demo. Используйте MYUNI_DEMO_ENV_FILE=.env.demo."
 fi
 env_dir=$(dirname -- "$demo_env")
 [[ -d "$env_dir" ]] || fail "Каталог $env_dir не найден (файл настроек $demo_env)."
@@ -63,7 +63,7 @@ compose_env=(env)
 for key in COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_PROJECT_NAME COMPOSE_REMOVE_ORPHANS \
   POSTGRES_USER POSTGRES_DB POSTGRES_PASSWORD DATABASE_URL ALEMBIC_DATABASE_URL \
   BACKEND_PORT JWT_SECRET ACCESS_TOKEN_EXPIRE_MINUTES ENVIRONMENT DEBUG STUDENT_DEMO APP_NAME \
-  STUDENT_PREPARED_CATALOG STUDENT_AI_COLLECTION_TIMEOUT_SECONDS STUDENT_TELEGRAM_AI NVIDIA_API_KEY NVIDIA_BASE_URL NVIDIA_MODEL NVIDIA_TIMEOUT_SECONDS NVIDIA_MAX_RETRIES AI_PROCESSING_CONCURRENCY; do
+  STUDENT_PREPARED_CATALOG STUDENT_AI_COLLECTION_TIMEOUT_SECONDS NVIDIA_API_KEY NVIDIA_BASE_URL NVIDIA_MODEL NVIDIA_TIMEOUT_SECONDS NVIDIA_MAX_RETRIES AI_PROCESSING_CONCURRENCY; do
   compose_env+=(-u "$key")
 done
 compose=("${compose_env[@]}" "${docker_cli[@]}" compose --project-directory "$root" \
@@ -82,14 +82,12 @@ if [[ ${MYUNI_DEMO_ACCOUNTS:-1} != 0 ]]; then
   if [[ ! -e "$accounts_file" && ! -L "$accounts_file" ]]; then
     suffix=$(openssl rand -hex 8)
     student_password=$(openssl rand -hex 20)
-    staff_password=$(openssl rand -hex 20)
     (
       umask 077
       set -o noclobber
       cat > "$accounts_file" <<EOF
 {
-  "student": {"email": "student.demo.$suffix@example.org", "password": "$student_password"},
-  "staff": {"email": "staff.demo.$suffix@example.org", "password": "$staff_password"}
+  "student": {"email": "student.demo.$suffix@example.org", "password": "$student_password"}
 }
 EOF
     )
@@ -109,5 +107,5 @@ fi
 address=$("${compose[@]}" port backend 8000)
 echo "Студенческая площадка: http://$address/"
 if [[ "$account_input" != /dev/null ]]; then
-  printf 'Данные входа студента и сотрудника: %s\n' "$accounts_file"
+  printf 'Данные входа студента: %s\n' "$accounts_file"
 fi

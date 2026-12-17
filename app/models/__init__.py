@@ -1,29 +1,9 @@
 from app.db.base import Base
-from app.models.dictionaries import Category, Tag
-from app.models.daily_shortlist import DailyShortlist, ShortlistFeedback
+from app.models.daily_shortlist import DailyShortlist
+from app.models.dictionaries import Tag
 from app.models.prepared_catalog import PreparedCatalog
-from app.models.profile import StaffProfile, StudentProfile, TeacherProfile
-from app.models.raw_content import RawContent, RawContentStatus
+from app.models.profile import StudentProfile
 from app.models.student_interest import student_interests
-from app.models.university import Faculty, StudyGroup, StudyProgram, University
 from app.models.user import User
 
-__all__ = [
-    "Base",
-    "User",
-    "StudentProfile",
-    "TeacherProfile",
-    "StaffProfile",
-    "DailyShortlist",
-    "PreparedCatalog",
-    "ShortlistFeedback",
-    "student_interests",
-    "University",
-    "Faculty",
-    "StudyProgram",
-    "StudyGroup",
-    "Category",
-    "Tag",
-    "RawContent",
-    "RawContentStatus",
-]
+__all__ = ["Base", "DailyShortlist", "PreparedCatalog", "StudentProfile", "Tag", "User", "student_interests"]

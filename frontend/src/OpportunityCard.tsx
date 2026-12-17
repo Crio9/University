@@ -1,10 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
-import { api, jobLevels, message, safeUrl, topics, types } from "./api";
-import type { Feedback, Opportunity, Reaction } from "./api";
+import { jobLevels, safeUrl, topics, types } from "./api";
+import type { Opportunity } from "./api";
 
 const formats = { online: "Онлайн", onsite: "Очно", hybrid: "Гибрид", unknown: "" };
-const reasons = ["Не моя тема", "Не подходит время", "Не подходит место", "Уже видел"];
 
 function deadlineLabel(value: string) {
   const endOfDay = value.endsWith("23:59:59+03:00");
@@ -15,65 +12,7 @@ function deadlineLabel(value: string) {
   }).format(new Date(value)) + (endOfDay ? "" : " МСК");
 }
 
-function sendReaction(id: number, kind: Reaction, reason?: string) {
-  return api("/student/daily/feedback", {
-    method: "POST", keepalive: true, body: { raw_id: id, kind, reason },
-  });
-}
-
-function CardFeedback({ item }: { item: Opportunity }) {
-  const [feedback, setFeedback] = useState<Feedback | null | undefined>(item.feedback);
-  const [showReason, setShowReason] = useState(false);
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => setFeedback(item.feedback), [item.feedback]);
-
-  async function react(kind: Feedback, note?: string) {
-    setBusy(true);
-    setError("");
-    try {
-      await sendReaction(item.id, kind, note);
-      setFeedback(kind);
-      setShowReason(false);
-    } catch (problem) {
-      setError(message(problem));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    void react("dismissed", reason.trim());
-  }
-
-  return <div className="feedback">
-    <div className="feedback-actions">
-      <button className="text-button" type="button" aria-expanded={showReason} disabled={busy} onClick={() => setShowReason(!showReason)}>
-        Неинтересно
-      </button>
-      <button className="text-button" type="button" aria-pressed={feedback === "applied"} disabled={busy}
-        onClick={() => void react("applied")}>Откликнулся</button>
-    </div>
-    {showReason && <form className="stack reason-form" onSubmit={save}>
-      <label>Почему не подходит? <small>Необязательно</small>
-        <input name="reason" value={reason} onChange={event => setReason(event.target.value)} maxLength={300} list={`reasons-${item.id}`} />
-      </label>
-      <datalist id={`reasons-${item.id}`}>{reasons.map(option => <option value={option} key={option} />)}</datalist>
-      <div className="inline-buttons">
-        <button className="button" disabled={busy}>Сохранить</button>
-        <button type="button" className="text-button" onClick={() => setShowReason(false)}>Отмена</button>
-      </div>
-    </form>}
-    {error && <p className="alert" role="alert">{error}</p>}
-    {feedback && <p className="reaction-label" role="status">{feedback === "applied" ? "Отклик отмечен" : "Отмечено как неинтересное"}</p>}
-  </div>;
-}
-
 export function OpportunityCard({ item }: { item: Opportunity }) {
-  const opened = useRef(false);
   const primaryUrl = safeUrl(item.action_url);
   const original = safeUrl(item.source_url);
   const url = primaryUrl || original;
@@ -89,17 +28,6 @@ export function OpportunityCard({ item }: { item: Opportunity }) {
   const shortConditions = item.conditions.length <= 85 ? item.conditions : "";
   const detailedConditions = shortConditions ? "" : item.conditions;
   const hasDetails = Boolean(detailedConditions || item.contact || item.faculties.length || item.programs.length);
-
-  function trackOpen() {
-    if (opened.current) return;
-    opened.current = true;
-    sendReaction(item.id, "opened").catch(() => { opened.current = false; });
-  }
-
-  function trackClick() {
-    trackOpen();
-    sendReaction(item.id, "clicked").catch(() => {});
-  }
 
   return <article className="opportunity" data-opportunity={item.id}>
     <div className="opportunity-content">
@@ -125,7 +53,7 @@ export function OpportunityCard({ item }: { item: Opportunity }) {
           </time>}
         </div>
         {shortConditions && <p className="card-condition">{shortConditions}</p>}
-        {hasDetails && <details onToggle={event => { if (event.currentTarget.open) trackOpen(); }}>
+        {hasDetails && <details>
           <summary>Условия участия</summary>
           {detailedConditions && <p>{detailedConditions}</p>}
           {item.faculties.length > 0 && <p>Факультеты: {item.faculties.join(", ")}</p>}
@@ -134,13 +62,12 @@ export function OpportunityCard({ item }: { item: Opportunity }) {
         </details>}
       </div>
       <div className="card-links">
-        {url && <a className="button card-cta wide" href={url} target="_blank" rel="noopener noreferrer" onClick={trackClick}>
+        {url && <a className="button card-cta wide" href={url} target="_blank" rel="noopener noreferrer">
           {primaryUrl ? "Перейти к участию" : "Открыть объявление"} <span aria-hidden="true">↗</span>
         </a>}
         {original && primaryUrl !== undefined && original !== primaryUrl && <a className="secondary-link"
-          href={original} target="_blank" rel="noopener noreferrer" onClick={trackClick}>Первоисточник ↗</a>}
+          href={original} target="_blank" rel="noopener noreferrer">Первоисточник ↗</a>}
       </div>
-      <CardFeedback item={item} />
     </div>
   </article>;
 }

@@ -1,35 +1,17 @@
 """Read recent text publications from supported public student sources."""
 
-import asyncio
 import json
 import re
-from datetime import datetime, time, timezone
+from datetime import datetime, timezone
 from typing import Literal
-from urllib.parse import urljoin, urlsplit
-from xml.etree import ElementTree
+from urllib.parse import urlsplit
 
-import httpx
-from bs4 import BeautifulSoup
 from pydantic import BaseModel, field_validator, model_validator
 
-from app.schemas.raw_content import RawContentCreate
-from app.services.publication import MONTHS, MOSCOW, source_datetime
 from app.services.telegram_source import TelegramFetchError, TelegramMessage, clean_channel, fetch_channel_messages
 
-RKSI_URL = "https://rksi.ru/umirhack2026"
-HH_ROSTOV_URL = "https://hh.ru/search/vacancy/rss?area=76"
-DONDEVCONF_URL = "https://ddconf.ru/dondevconf-code"
-STUDENT_WEBSITES = {RKSI_URL, HH_ROSTOV_URL, DONDEVCONF_URL}
-HH_RSS_ENDPOINT = "https://hh.ru/search/vacancy/rss"
-HH_QUERIES = (
-    "backend", "Python OR Java OR PostgreSQL", "frontend OR React OR TypeScript",
-    '"аналитик данных" OR "системный аналитик" OR "AI-разработчик"',
-    "DevOps OR SRE OR Kubernetes", '"информационная безопасность" OR "кибербезопасность"',
-    "стажировка AND (разработчик OR аналитик OR DevOps)",
-)
-VK_USERNAME = re.compile(r"[a-z0-9][a-z0-9_.-]{1,63}\Z")
 TELEGRAM_CHAT_ID = re.compile(r"[a-z_]{1,40}/[1-9][0-9]{0,19}\Z")
-TELEGRAM_LINKABLE_CHATS = {"public_channel", "private_channel", "public_supergroup", "private_supergroup"}
+POST_LIMIT = 60
 
 
 class SourceUnavailable(Exception):
@@ -37,7 +19,7 @@ class SourceUnavailable(Exception):
 
 
 class StudentSource(BaseModel):
-    platform: Literal["telegram", "telegram_export", "vk", "website"]
+    platform: Literal["telegram", "telegram_export"]
     username: str
     title: str | None = None
 
@@ -52,48 +34,16 @@ class StudentSource(BaseModel):
             if not TELEGRAM_CHAT_ID.fullmatch(self.username):
                 raise ValueError("Не удалось определить чат из экспорта Telegram")
             return self
-        if self.platform == "website":
-            self.username = self.username.rstrip("/")
-            if self.username not in STUDENT_WEBSITES:
-                raise ValueError("Выберите поддерживаемый сайт из готового набора")
-            return self
-
         value = self.username
-        if self.platform == "telegram" and re.match(r"(?:t\.me|telegram\.me)/", value, re.I):
+        if re.match(r"(?:t\.me|telegram\.me)/", value, re.I):
             value = "https://" + value
         if "://" in value:
             url = urlsplit(value)
-            hosts = {"t.me", "telegram.me"} if self.platform == "telegram" else {"vk.com", "vk.ru"}
-            if url.scheme != "https" or url.netloc.lower() not in hosts or url.query or url.fragment:
+            if url.scheme != "https" or url.netloc.lower() not in {"t.me", "telegram.me"} or url.query or url.fragment:
                 raise ValueError("Укажите username или публичную ссылку на источник")
             value = url.path.strip("/")
-        if self.platform == "telegram":
-            self.username = clean_channel(value.removeprefix("s/"))
-        else:
-            self.username = value.removeprefix("@").lower()
-            if not VK_USERNAME.fullmatch(self.username):
-                raise ValueError("Укажите короткое имя сообщества VK")
+        self.username = clean_channel(value.removeprefix("s/"))
         return self
-
-
-DEFAULT_STUDENT_SOURCES = (
-    StudentSource(platform="website", username=HH_ROSTOV_URL),
-    StudentSource(platform="telegram", username="aston_trainee"),
-    StudentSource(platform="website", username=DONDEVCONF_URL),
-    StudentSource(platform="telegram", username="rndtechevents"),
-    StudentSource(platform="telegram", username="hackrnd"),
-    StudentSource(platform="telegram", username="ci_jobs"),
-)
-
-
-def telegram_record(message: TelegramMessage):
-    return RawContentCreate(
-        source_type="telegram", external_id=message.external_id,
-        raw_text=message.text[:20000], source_url=message.source_url,
-        source_published_at=message.published_at,
-        ingest_metadata={"channel": message.channel, "message_id": message.message_id,
-                         "links": list(message.links)},
-    )
 
 
 def telegram_export_payload(contents: str) -> dict:
@@ -138,170 +88,31 @@ def telegram_export(username: str, contents: str):
         except (KeyError, TypeError, ValueError, OverflowError, OSError):
             continue
         entities = item.get("text_entities")
-        links = tuple(dict.fromkeys(entity["href"]
-                                   for entity in [*inline_entities, *(entities if isinstance(entities, list) else [])]
-                                   if isinstance(entity, dict) and isinstance(entity.get("href"), str)))
+        links = []
+        for entity in [*inline_entities, *(entities if isinstance(entities, list) else [])]:
+            if not isinstance(entity, dict):
+                continue
+            url = entity.get("href") or (entity.get("text") if entity.get("type") == "link" else None)
+            if isinstance(url, str) and url.startswith(("https://", "http://")):
+                links.append(url)
+        links = tuple(dict.fromkeys(links))
         parsed.append(TelegramMessage(username, post_id, value, stamp, links))
     return sorted(parsed, key=lambda message: message.message_id, reverse=True)
 
 
-async def read_telegram(username, export_text=None):
-    if export_text is not None:
-        # The upload size is bounded at the API. Scan the whole supplied file.
-        messages = telegram_export(username, export_text)
-    else:
-        try:
-            messages = await fetch_channel_messages(username, limit=240, page_limit=12, time_budget=30)
-        except TelegramFetchError as exc:
-            raise SourceUnavailable("Telegram не даёт публичную ленту этого источника. "
-                                    "Загрузите JSON из Telegram Desktop или выберите публичный канал.") from exc
-    return [telegram_record(message) for message in messages]
-
-
-async def read_rksi():
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.get(RKSI_URL)
-            response.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise SourceUnavailable("Страница РКСИ недоступна") from exc
-    page = BeautifulSoup(response.text, "html.parser")
-    heading = page.find("h1", string=re.compile("UMIRHack 2026"))
-    if heading is None:
-        raise SourceUnavailable("На странице РКСИ не найдено объявление")
-    body = heading.parent
-    contents = body.get_text(" ", strip=True)
-    date_range = re.search(r"\b(\d{1,2})\s*[–-]\s*(\d{1,2})\s+апреля\b", contents, re.I)
-    if date_range is None or not 1 <= int(date_range[2]) <= 30:
-        raise SourceUnavailable("На странице РКСИ не найден срок проведения")
-    ends_at = datetime.combine(datetime(2026, 4, int(date_range[2])).date(), time.max, MOSCOW)
-    return [RawContentCreate(
-        source_type="website", external_id="rksi:umirhack2026", raw_text=contents[:20000],
-        source_url=RKSI_URL, ingest_metadata={
-            "ends_at": ends_at.isoformat(),
-            "links": [urljoin(RKSI_URL, link["href"]) for link in body.select("a[href]")],
-        },
-    )]
-
-
 async def read_student_source(source: StudentSource, export_text: str | None = None):
-    if source.platform == "telegram":
-        return await read_telegram(source.username, export_text)
-    if source.platform == "telegram_export":
-        if export_text is None:
-            raise SourceUnavailable("Загрузите файл истории Telegram повторно.")
-        chat_type, chat_id = source.username.split("/")
-        records = []
-        for message in telegram_export(source.username, export_text):
-            record = telegram_record(message)
-            record.source_url = (
-                f"https://t.me/c/{chat_id}/{message.message_id}"
-                if chat_type in TELEGRAM_LINKABLE_CHATS else None
-            )
-            record.ingest_metadata["telegram_export"] = True
-            records.append(record)
-        if not records:
+    if export_text is not None:
+        posts = telegram_export(source.username, export_text)[:POST_LIMIT]
+        if not posts:
             raise SourceUnavailable("В экспорте нет читаемых текстовых сообщений.")
-        return records
-    if source.platform == "vk":
-        raise SourceUnavailable("Чтение VK пока отложено. Выберите Telegram.")
-    if source.username == HH_ROSTOV_URL:
-        return await read_hh_rostov()
-    if source.username == DONDEVCONF_URL:
-        return await read_dondevconf()
-    return await read_rksi()
-
-
-def hh_rss_records(content):
+        return posts
+    if source.platform == "telegram_export":
+        raise SourceUnavailable("Загрузите файл истории Telegram повторно.")
     try:
-        root = ElementTree.fromstring(content)
-    except ElementTree.ParseError as exc:
-        raise SourceUnavailable("Не удалось прочитать вакансии из RSS hh.ru") from exc
-    if root.tag != "rss" or root.find("channel") is None:
-        raise SourceUnavailable("hh.ru не вернул ленту вакансий")
-
-    records = []
-    for item in root.findall("channel/item"):
-        title = item.findtext("title", "").strip()
-        link = re.fullmatch(r"https://(?:rostov\.)?hh\.ru/vacancy/(\d+)", item.findtext("link", ""))
-        published = source_datetime(item.findtext("pubDate", ""))
-        if not title or not link or not published or not published.tzinfo:
-            continue
-        description = BeautifulSoup(item.findtext("description", ""), "html.parser").stripped_strings
-        fields = dict(field.split(": ", 1) for field in description if ": " in field)
-        city = fields.get("Регион")
-        if city != "Ростов-на-Дону":
-            continue
-        company = fields.get("Вакансия компании")
-        salary = fields.get("Предполагаемый уровень месячного дохода")
-        details = [f"Компания: {company}." if company else "",
-                   f"Доход: {salary}." if salary and salary != "не указан" else ""]
-        records.append(RawContentCreate(
-            source_type="website", external_id=f"hh:{link[1]}", source_url=link[0],
-            source_published_at=published,
-            raw_text=f"Вакансия\n{title}\n" + "\n".join(filter(None, details)),
-            ingest_metadata={"title": title[:255], "city": city, "topic_text": title},
-        ))
-    return records
-
-
-async def read_hh_rostov():
-    async def search(client, query):
-        response = await client.get(HH_RSS_ENDPOINT, params={
-            "area": 76, "period": 14, "order_by": "publication_time", "text": query,
-        })
-        response.raise_for_status()
-        return hh_rss_records(response.content)
-
-    async with httpx.AsyncClient(timeout=12, follow_redirects=False) as client:
-        results = await asyncio.gather(*(search(client, query) for query in HH_QUERIES), return_exceptions=True)
-    successful = [result for result in results if isinstance(result, list)]
-    if not successful:
-        raise SourceUnavailable("Не удалось получить RSS вакансий hh.ru")
-    return list({record.external_id: record for batch in successful for record in batch}.values())
-
-
-def dondevconf_record(html):
-    page = BeautifulSoup(html, "html.parser")
-    title = page.find("meta", property="og:title")
-    description = page.find("meta", property="og:description")
-    if not title or not description or not title.get("content") or not description.get("content"):
-        raise SourceUnavailable("На сайте DonDevConf не найдено описание митапа")
-    date_pattern = r"(\d{1,2})\s+(" + "|".join(MONTHS) + r")\s+(20\d{2})"
-    day = next((match for line in page.stripped_strings
-                if (match := re.fullmatch(date_pattern, line, re.I))), None)
-    if not day or "Ростов-на-Дону" not in page.get_text(" ", strip=True):
-        raise SourceUnavailable("На сайте DonDevConf не подтверждены дата и город митапа")
-    try:
-        ends_at = datetime(int(day[3]), MONTHS.index(day[2].casefold()) + 1, int(day[1]),
-                           23, 59, 59, tzinfo=MOSCOW)
-    except ValueError as exc:
-        raise SourceUnavailable("На сайте DonDevConf не удалось распознать дату митапа") from exc
-    content = page.get_text(" ", strip=True)
-    paid = bool(re.search(r"стоимост\w*\s+билет", content, re.I))
-    heading = page.find("h1")
-    title_text = heading.get_text(" ", strip=True) if heading else title["content"].strip()
-    description_text = next((line for line in page.stripped_strings
-                             if line.startswith("Актуальные доклады")), description["content"])
-    published_topics = list(dict.fromkeys(
-        name for tag in page.select('span[class$="_tagTitle"]')
-        if (name := tag.get_text(" ", strip=True)) and len(name) <= 80
-    ))[:20]
-    return RawContentCreate(
-        source_type="website", external_id=f"dondevconf:code:{ends_at.date()}", source_url=DONDEVCONF_URL,
-        raw_text=f"Митап: {title_text}\n{description_text}\nКогда: {day[0]}",
-        ingest_metadata={"title": title_text, "ends_at": ends_at.isoformat(), "registration": "announced",
-                         "conditions": "Участие платное. Подробности на сайте организатора." if paid else "",
-                         "city": "Ростов-на-Дону", "format": "onsite", "published_topics": published_topics,
-                         "topic_text": "\n".join([description_text, *published_topics])},
-    )
-
-
-async def read_dondevconf():
-    async with httpx.AsyncClient(timeout=12, follow_redirects=False) as client:
-        try:
-            response = await client.get(DONDEVCONF_URL)
-            response.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise SourceUnavailable("Не удалось открыть страницу организатора DonDevConf") from exc
-    return [dondevconf_record(response.text)]
+        posts = await fetch_channel_messages(source.username, limit=POST_LIMIT, page_limit=4, time_budget=30)
+        return list(reversed(posts))
+    except TelegramFetchError as exc:
+        raise SourceUnavailable(
+            "Telegram не даёт публичную ленту этого источника. "
+            "Загрузите JSON из Telegram Desktop или выберите публичный канал."
+        ) from exc

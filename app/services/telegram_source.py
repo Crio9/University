@@ -45,7 +45,12 @@ class TelegramMessage:
         return f"{self.channel}:{self.message_id}"
 
     @property
-    def source_url(self) -> str:
+    def source_url(self) -> str | None:
+        chat_type, separator, chat_id = self.channel.partition("/")
+        if separator:
+            if chat_type in {"public_channel", "private_channel", "public_supergroup", "private_supergroup"}:
+                return f"https://t.me/c/{chat_id}/{self.message_id}"
+            return None
         return f"https://t.me/{self.channel}/{self.message_id}"
 
 

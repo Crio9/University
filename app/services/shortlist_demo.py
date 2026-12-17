@@ -1,33 +1,31 @@
-"""Synthetic source posts for a local, credential-free walkthrough."""
+"""One fixed defense walkthrough. Demo cards never call NVIDIA."""
 
 from datetime import timedelta
 
-from app.schemas.raw_content import RawContentCreate
-
+from app.schemas.opportunity import ReviewedOpportunity
+from app.services.student_opportunities import StudentOpportunity, student_post_id
 
 EXAMPLES = {
-    "analytics": ("Разбор кейса по аналитике", "Приглашаем на митап по аналитике данных. Спикеры разберут кейс по прогнозированию спроса на реальном проекте."),
-    "practice": ("Практика по аналитике", "Набираем на стажировку по аналитике только студентов первого курса."),
-    "results": ("Итоги хакатона по AI", "Спасибо участникам! Подведены итоги хакатона по AI."),
-    "data": ("Стажировка по анализу данных", "Набираем на стажировку по анализу данных. Предстоит строить отчёты и искать причины отклонений в метриках."),
-    "hackathon": ("Хакатон по ML", "Приглашаем на хакатон по ML и аналитике данных. Любой курс."),
-    "backend": ("Вакансия Junior Backend", "Вакансия Junior Backend. Ищем разработчика на FastAPI."),
-    "frontend": ("Интенсив по Frontend", "Открыт набор на обучение Frontend и React."),
-    "security": ("Хакатон по кибербезопасности", "Приглашаем на хакатон по кибербезопасности."),
-    "devops": ("Стажировка DevOps", "Набираем на стажировку DevOps. Знакомство с Docker будет плюсом."),
-    "research": ("Грант на исследование", "Принимаем заявки на грант для студенческих исследований."),
+    "analytics": ("Разбор кейса по аналитике", "event", "AI_DATA", "Спикеры разберут кейс по прогнозированию спроса."),
+    "data": ("Стажировка по анализу данных", "internship", "AI_DATA", "Предстоит строить отчёты и искать причины отклонений."),
+    "hackathon": ("Хакатон по ML", "hackathon", "AI_DATA", "Соберите модель для анализа открытых данных."),
+    "backend": ("Вакансия Junior Backend", "junior_job", "BACKEND", "В учебном примере команда ищет разработчика на FastAPI."),
+    "frontend": ("Стажировка Frontend", "internship", "FRONTEND", "Соберите интерфейс на React."),
+    "security": ("Хакатон по кибербезопасности", "hackathon", "SECURITY", "Разберите задачи на безопасность ПО."),
+    "devops": ("Стажировка DevOps", "internship", "DEVOPS", "Знакомство с Docker будет плюсом."),
+    "research": ("Грант на исследование", "grant", "RESEARCH", "Подготовьте описание студенческого исследования."),
 }
 
 
-def demo_records(origin, now):
-    records = []
-    for offset, (slug, (title, description)) in enumerate(EXAMPLES.items()):
+def demo_candidates(origin, now):
+    candidates = []
+    for slug, (title, kind, topic, summary) in EXAMPLES.items():
         source = f"{origin}/api/v1/student/demo/{slug}"
-        action = source + "?action=true"
-        records.append(RawContentCreate(
-            source_type="shortlist_demo", external_id=slug, source_url=source,
-            source_published_at=now - timedelta(seconds=offset),
-            raw_text=f"{title}\n{description}\nПодать заявку: {action}",
-            ingest_metadata={"title": title, "links": [action]},
+        card = ReviewedOpportunity(
+            title=title, type=kind, topics=[topic], summary=summary, action_url=source + "?action=true",
+        )
+        candidates.append(StudentOpportunity(
+            student_post_id("shortlist_demo", slug, source), card, source,
+            now, now + timedelta(days=1),
         ))
-    return records
+    return candidates

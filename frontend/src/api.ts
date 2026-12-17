@@ -25,15 +25,10 @@ export const jobLevels = {
   unknown: "Уровень не указан",
 };
 export type JobLevel = keyof typeof jobLevels;
-export type Platform = "telegram" | "telegram_export" | "vk" | "website";
-export type Reaction = "opened" | "clicked" | "dismissed" | "applied";
-export type Feedback = "dismissed" | "applied";
-
+export type Platform = "telegram" | "telegram_export";
 export const platforms: Record<Platform, string> = {
   telegram: "Telegram",
   telegram_export: "История Telegram",
-  vk: "VK",
-  website: "Сайт",
 };
 
 export interface Source {
@@ -59,12 +54,6 @@ export interface Tag {
   code: string;
 }
 
-export interface InterestSuggestions {
-  topics: string[];
-  preferred_types: Exclude<OpportunityType, "learning">[];
-  preferred_job_levels: JobLevel[];
-}
-
 export interface Opportunity {
   id: number;
   title: string;
@@ -84,7 +73,6 @@ export interface Opportunity {
   match_reasons: string[];
   job_levels?: JobLevel[];
   nvidia_topics?: string[];
-  feedback?: Feedback | null;
 }
 
 export interface Daily {
@@ -92,21 +80,20 @@ export interface Daily {
   status: "new" | "collecting" | "interrupted" | "error" | "profile_needed" | "ready";
   demo_available: boolean;
   ai_available: boolean;
-  telegram_ai_available: boolean;
   prepared_available: boolean;
-  classifier: "nvidia" | "nvidia_live" | "nvidia_telegram" | "prepared" | "rules" | "fallback" | null;
+  classifier: "nvidia" | "prepared" | "demo" | null;
   demo: boolean;
   sources: Source[];
   preset: "default" | null;
   profile_complete: boolean;
   report: (
-    | { source: Source; status: "error"; reason: string }
+    | { source: Source | null; status: "error"; reason: string }
     | { source: Source | null; status: "ok"; received: number }
   )[];
   items: Opportunity[];
 }
 
-export type Collection = { demo: true; retry?: boolean; use_ai?: boolean }
+export type Collection = { demo: true; retry?: boolean }
   | { preset: "default"; retry?: boolean }
   | { sources: Source[]; retry?: boolean; telegram_exports?: Record<string, string>; telegram_uploads?: string[] };
 
@@ -114,7 +101,6 @@ type RequestOptions = {
   method?: "GET" | "POST" | "PUT";
   body?: unknown;
   signal?: AbortSignal;
-  keepalive?: boolean;
 };
 
 export const tokenKey = "token";
@@ -130,7 +116,6 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
     headers,
     signal: options.signal,
-    keepalive: options.keepalive,
   });
   const result = await response.json().catch(() => null);
   if (response.ok) return result;

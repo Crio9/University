@@ -4,19 +4,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app.core.config import settings
 from app.core.security import create_access_token, hash_password, verify_password
-from app.models.profile import StudentProfile, TeacherProfile
+from app.models.profile import StudentProfile
 from app.models.user import User
 from app.schemas.auth import LoginRequest, RegisterRequest
 
 
 async def register_user(db: AsyncSession, data: RegisterRequest) -> dict:
-    if settings.STUDENT_DEMO:
-        if data.role != "student":
-            raise HTTPException(403, "Only student self-registration is enabled")
-        if len(data.password) < 8 or len(data.password.encode("utf-8")) > 72:
-            raise HTTPException(422, "Пароль должен содержать от 8 символов и занимать не более 72 байт")
+    if len(data.password) < 8 or len(data.password.encode("utf-8")) > 72:
+        raise HTTPException(422, "Пароль должен содержать от 8 символов и занимать не более 72 байт")
 
     email = str(data.email).lower()
     result = await db.execute(select(User).where(User.email == email))
@@ -31,7 +27,7 @@ async def register_user(db: AsyncSession, data: RegisterRequest) -> dict:
     user = User(
         email=email,
         full_name=data.full_name,
-        role=data.role,
+        role="student",
         password_hash=password_hash,
     )
     db.add(user)
@@ -43,10 +39,7 @@ async def register_user(db: AsyncSession, data: RegisterRequest) -> dict:
             raise HTTPException(status.HTTP_409_CONFLICT, "User already exists")
         raise
 
-    if data.role == "student":
-        db.add(StudentProfile(user_id=user.id))
-    elif data.role == "teacher":
-        db.add(TeacherProfile(user_id=user.id))
+    db.add(StudentProfile(user_id=user.id))
 
     await db.commit()
     return {"message": "User registered"}

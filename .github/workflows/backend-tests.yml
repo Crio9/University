@@ -72,7 +72,7 @@ jobs:
           print('Alembic single head:', heads[0])
           PY
           alembic upgrade head
-          python seed.py
+          python -m scripts.prepare_demo
           python - <<'PY'
           import asyncio
           from sqlalchemy import text
@@ -80,8 +80,7 @@ jobs:
 
           async def verify():
               async with engine.connect() as conn:
-                  for table in ('users', 'raw_contents', 'universities',
-                                'study_groups', 'prepared_student_catalog'):
+                  for table in ('users', 'tags', 'daily_shortlists', 'prepared_student_catalog'):
                       count = (await conn.execute(text(f'SELECT count(*) FROM {table}'))).scalar_one()
                       print(f'{table}: {count} rows')
                   version = (await conn.execute(text('SELECT version_num FROM alembic_version'))).scalar_one()
@@ -117,7 +116,7 @@ jobs:
       - name: Apply migrations and seed inside backend container
         run: |
           docker compose -p myuni-sprint3-ci exec -T backend alembic upgrade head
-          docker compose -p myuni-sprint3-ci exec -T backend python seed.py
+          docker compose -p myuni-sprint3-ci exec -T backend python -m scripts.prepare_demo
           docker compose -p myuni-sprint3-ci exec -T backend alembic current
       - name: Verify HTTP health and OpenAPI
         run: |
@@ -131,9 +130,8 @@ jobs:
               doc = json.load(f)
           paths = doc['paths']
           for endpoint in (
-              '/api/v1/universities', '/api/v1/tags',
-              '/api/v1/student/daily', '/api/v1/student/daily/feedback',
-              '/api/v1/ingest/sync',
+              '/api/v1/auth/register', '/api/v1/profile/student', '/api/v1/tags',
+              '/api/v1/student/daily',
           ):
               assert endpoint in paths, endpoint
           print('Expected OpenAPI endpoints found')
