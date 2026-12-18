@@ -1,3 +1,4 @@
+import { TelegramSearch } from "./TelegramSearch";
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { api, message, jobLevels, platforms, topics, types } from "./api";
@@ -5,18 +6,17 @@ import type { Collection, Daily, JobLevel, OpportunityType, Profile, Source, Tag
 import { OpportunityCard } from "./OpportunityCard";
 import { Header } from "./Header";
 
-const maxExportBytes = 8 * 1024 * 1024;
 const telegram = (username: string): Source => ({ platform: "telegram", username });
 const offeredTypes = (Object.keys(types) as OpportunityType[]).filter(type => type !== "learning");
 const emptyProfileStatus = "Выбери курс и хотя бы один интерес, чтобы получить персональную подборку.";
 type View = "loading" | "sources" | "profile" | "daily";
-type SourceRow = { username: string; id: number; file?: File; title?: string };
+type SourceRow = { username: string; id: number };
 
 function Setup({ step, children }: { step: "sources" | "profile"; children: ReactNode }) {
   return <div className="setup-grid">
     <aside className="setup-aside">
       <p className="eyebrow">ДГТУ · Ростов-на-Дону</p>
-      <h1>Твой следующий шаг в IT</h1>
+      <h1>Твой следующий шаг</h1>
       <p className="muted">Из выбранных источников сервис соберёт до трёх возможностей по твоему профилю.</p>
       <ol className="guide">
         <li aria-current={step === "profile" ? "step" : undefined}>Укажи курс и интересы</li>
@@ -28,71 +28,45 @@ function Setup({ step, children }: { step: "sources" | "profile"; children: Reac
   </div>;
 }
 
-function SourcesForm({ saved, preset, report, demo, aiAvailable, prepared, busy, onStart }: {
-  saved: Source[]; preset: Daily["preset"]; report: Daily["report"]; demo: boolean; aiAvailable: boolean;
+function SourcesForm({ saved, preset, demo, aiAvailable, prepared, busy, onStart }: {
+  saved: Source[]; preset: Daily["preset"]; demo: boolean; aiAvailable: boolean;
   prepared: boolean; busy: boolean; onStart: (value: Collection) => void;
 }) {
   const active = preset ? [] : saved;
-  const failedTelegram = new Set(report.flatMap(({ status, source }) =>
-    status === "error" && source?.platform === "telegram" ? [source.username] : []
-  ));
   const [custom, setCustom] = useState(active.length > 0 || !prepared);
   const [rows, setRows] = useState<SourceRow[]>(() => (
-    active.length ? active.map((source, id) => source.platform === "telegram_export"
-      ? { id, username: "", title: source.title } : { id, username: source.username })
-      : [{ id: 0, username: "" }]
+    active.length ? active.map(({ username }, id) => ({ id, username })) : [{ id: 0, username: "" }]
   ));
-  const [reading, setReading] = useState(false);
-  const submitting = busy || reading;
+  const submitting = busy;
   const [nextId, setNextId] = useState(rows.length);
   const [error, setError] = useState("");
+
+  const selected = rows.map(row => row.username.trim().toLowerCase().replace(/\/$/, "").split("/").pop()!.replace(/^@/, ""));
+  const empty = rows.find(row => !row.username.trim());
+  function follow(username: string) {
+    if (selected.includes(username)) return;
+    if (empty) change(empty.id, { username });
+    else if (rows.length < 3) {
+      setRows(current => [...current, { username, id: nextId }]);
+      setNextId(nextId + 1);
+    }
+    setError("");
+  }
 
   function change(id: number, patch: Partial<SourceRow>) {
     setRows(current => current.map(row => row.id === id ? { ...row, ...patch } : row));
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     if (!custom) {
       onStart({ preset: "default" });
       return;
     }
-    const entries = rows.map(({ username, file }) => {
-      const value = username.trim().replace(/\/$/, "");
-      const source = telegram(value);
-      return { source, file };
-    });
-    const sources = entries.map(({ source }) => source).filter(source => source.username);
-    if (!sources.length && !entries.some(({ file }) => file)) {
-      setError("Добавь хотя бы один источник.");
-      return;
-    }
-    if (sources.some(source => source.platform === "telegram" && /^https?:\/\//i.test(source.username)
-      && !/^https:\/\/(?:t\.me|telegram\.me)\//i.test(source.username))) {
-      setError("Вставь ссылку на публичный Telegram-канал.");
-      return;
-    }
-    if (entries.some(({ file }) => file && file.size > maxExportBytes)) {
-      setError("Размер одного экспорта Telegram должен быть не больше 8 МБ.");
-      return;
-    }
-    setReading(true);
-    try {
-      const exports: [string, string][] = [];
-      const uploads: string[] = [];
-      for (const { source, file } of entries) {
-        if (!file) continue;
-        const contents = await file.text();
-        if (source.username) exports.push([source.username, contents]);
-        else uploads.push(contents);
-      }
-      onStart({ sources, telegram_exports: Object.fromEntries(exports), telegram_uploads: uploads });
-    } catch (problem) {
-      setError(message(problem));
-    } finally {
-      setReading(false);
-    }
+    const sources = rows.map(row => telegram(row.username.trim())).filter(source => source.username);
+    if (!sources.length) return setError("Выбери хотя бы один источник.");
+    onStart({ sources });
   }
 
   return <Setup step="sources">
@@ -109,29 +83,25 @@ function SourcesForm({ saved, preset, report, demo, aiAvailable, prepared, busy,
         <label className="source-pack">
           <input type="radio" name="source-selection" checked={custom}
             onChange={() => { setCustom(true); setError(""); }} />
-          <span><strong>Свои источники</strong><small>Вставь ссылку или загрузи файл истории Telegram.</small></span>
+          <span><strong>Свои источники</strong><small>Найди канал или группу Telegram.</small></span>
         </label>
       </fieldset>}
       {custom && <div className="stack source-custom">
-        {rows.map(({ id, username, file, title }, index) => <div className="source-entry" key={id}>
+        <TelegramSearch selected={selected} full={!empty && rows.length >= 3} disabled={submitting} follow={follow} />
+        <strong>Мои источники</strong>
+        <small>Нажми Follow или вставь ссылку вручную. До трёх источников по 60 сообщений. MyUni сохранит выбор и отправит отобранные тексты в NVIDIA.</small>
+        {rows.map(({ id, username }, index) => <div className="source-entry" key={id}>
           <div className="source-row">
             <label>Ссылка или @username {rows.length > 1 && index + 1}
               <input value={username} autoCapitalize="none" spellCheck={false} placeholder="https://t.me/канал или @username" disabled={submitting}
                 onChange={event => change(id, { username: event.target.value })} maxLength={100} />
             </label>
-            {rows.length > 1 && <button type="button" className="button remove-source" aria-label={`Удалить источник ${index + 1}`}
-              disabled={submitting} onClick={() => setRows(current => current.filter(row => row.id !== id))}>×</button>}
+            {(rows.length > 1 || username) && <button type="button" className="button remove-source" aria-label={`Удалить источник ${index + 1}`}
+              disabled={submitting} onClick={() => {
+                setRows(current => current.length === 1 ? [{ id: nextId, username: "" }] : current.filter(row => row.id !== id));
+                setNextId(nextId + 1);
+              }}>×</button>}
           </div>
-          <details className="export-options" open={file || title || failedTelegram.has(username) ? true : undefined}>
-            <summary>Загрузить историю Telegram-чата</summary>
-            <p className="muted">Открой чат в Telegram Desktop → ⋮ → Экспорт истории чата. Выбери JSON и отключи медиа.</p>
-            <p className="muted">{title ? `Загрузи файл «${title}» повторно.` : "Для загрузки файла поле ссылки можно оставить пустым."}</p>
-            <p className="muted">Текст сообщений будет отправлен в NVIDIA для разбора.</p>
-            <label className="export-field">Файл Telegram Desktop (.json, до 8 МБ)
-              <input type="file" accept=".json,application/json" disabled={submitting}
-                onChange={event => change(id, { file: event.target.files?.[0] })} />
-            </label>
-          </details>
         </div>)}
         {rows.length < 3 && <button type="button" className="button align-start" disabled={submitting} onClick={() => {
           setRows(current => [...current, { username: "", id: nextId }]);
@@ -139,7 +109,7 @@ function SourcesForm({ saved, preset, report, demo, aiAvailable, prepared, busy,
         }}>+ Добавить источник</button>}
       </div>}
       {error && <p className="alert" role="alert">{error}</p>}
-      {custom && !aiAvailable && <p className="muted">На стенде пока не настроена NVIDIA. Можно открыть готовую или учебную подборку.</p>}
+      {custom && !aiAvailable && <p className="muted">Для сбора нужен ключ NVIDIA_API_KEY. После настройки перезапусти сервер.</p>}
       <button className="button primary wide" disabled={submitting || (custom && !aiAvailable)}>{submitting ? "Загрузка…" : prepared && !custom ? "Открыть подборку" : "Собрать подборку"} <span aria-hidden="true">→</span></button>
     </form>
     {demo && <div className="inline-buttons under-form">
@@ -154,71 +124,99 @@ function ProfileForm({ profile, tags, busy, onSave }: {
   profile: Profile; tags: Tag[]; busy: boolean;
   onSave: (value: Profile) => void;
 }) {
+  const [step, setStep] = useState(1);
+  const [goal, setGoal] = useState(profile.goal || "");
+  const [experience, setExperience] = useState(profile.experience || "");
   const [course, setCourse] = useState(profile.course);
   const [interests, setInterests] = useState(profile.interest_ids || []);
-  const [preferredTypes, setPreferredTypes] = useState((profile.preferred_types || []).filter(type => type !== "learning"));
-  const [preferredLevels, setPreferredLevels] = useState(profile.preferred_job_levels || []);
-  const [error, setError] = useState("");
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!course || !tags.some(tag => interests.includes(tag.id))) {
-      setError(emptyProfileStatus);
-      return;
-    }
-    setError("");
-    onSave({ course, interest_ids: interests, preferred_types: preferredTypes,
-      preferred_job_levels: preferredLevels, profile_complete: true });
-  }
+  const [kinds, setKinds] = useState<OpportunityType[]>(profile.preferred_types.filter(t => t !== "learning"));
+  const [levels, setLevels] = useState(profile.preferred_job_levels || []);
+  const [query, setQuery] = useState("");
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [manual, setManual] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [thinking, setThinking] = useState(false);
+  const [last, setLast] = useState(JSON.stringify([goal, experience]));
+  const total = kinds.includes("junior_job") ? 6 : 5;
+  const questions = ["Что ты хочешь попробовать в ближайший месяц?",
+    "Что ты уже делал по этой теме — хотя бы на паре или вне университета?",
+    "На каком ты курсе?", "Что тебе интересно?", "Что хочешь найти?",
+    "Вакансии какого уровня тебе показывать?"];
   function toggle<T,>(all: T[], value: T): T[] {
     return all.includes(value) ? all.filter(element => element !== value) : [...all, value];
   }
-
+  async function next() {
+    if (step === total) {
+      onSave({ goal, experience, course, interest_ids: interests, preferred_types: kinds,
+        preferred_job_levels: total === 6 ? levels : [], profile_complete: true });
+      return;
+    }
+    const key = JSON.stringify([goal, experience]);
+    if (step === 3 && last !== key) {
+      setThinking(true);
+      setSuggestions([]);
+      setNotice("");
+      try {
+        if (!profile.profile_complete && !manual) setInterests([]);
+        if (goal.trim() || experience.trim()) {
+          const result = await api<{ topics: string[]; method: string }>("/profile/suggest",
+            { method: "POST", body: { goal, experience } });
+          const ids = tags.filter(t => result.topics.includes(t.code)).map(t => t.id);
+          setSuggestions(result.topics);
+          if (!profile.profile_complete && !manual) setInterests(ids);
+          setNotice(result.method === "ai" ? "Подсказки ИИ по твоим ответам" : "Подсказки по ключевым словам");
+        }
+        setLast(key);
+      } catch {
+        setNotice("Подсказки недоступны. Выбери интересы вручную.");
+      } finally { setThinking(false); }
+    }
+    setStep(step + 1);
+  }
+  const visible = tags.filter(tag => (topics[tag.code] + " " + tag.code).toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a, b) => Number(suggestions.includes(b.code)) - Number(suggestions.includes(a.code)));
   return <Setup step="profile">
-    <h2>Что тебе подходит?</h2>
-    <p className="muted">Интересы и цель можно изменить в любой день.</p>
-    <form className="stack profile-form" onSubmit={submit}>
-      <fieldset disabled={busy}>
-        <legend>На каком ты курсе?</legend>
-        <div className="chips">
-          {[1, 2, 3, 4, 5, 6].map(year => <label className="choice" key={year}>
-            <input type="radio" name="course" value={year} checked={course === year} onChange={() => setCourse(year)} />
-            <span>{year} курс</span>
-          </label>)}
-        </div>
-      </fieldset>
-      <fieldset disabled={busy}>
-        <legend>Что тебе интересно?</legend>
-        <div className="chips">
-          {tags.map(tag => <label className="choice" key={tag.id}>
-            <input type="checkbox" checked={interests.includes(tag.id)} onChange={() => setInterests(toggle(interests, tag.id))} />
-            <span>{topics[tag.code]}</span>
-          </label>)}
-        </div>
-      </fieldset>
-      <fieldset disabled={busy}>
-        <legend>Что хочешь найти? <small>Можно пропустить</small></legend>
-        <div className="chips">
-          {offeredTypes.map(type => <label className="choice" key={type}>
-            <input type="checkbox" checked={preferredTypes.includes(type)} onChange={() => setPreferredTypes(toggle(preferredTypes, type))} />
-            <span>{types[type]}</span>
-          </label>)}
-        </div>
-      </fieldset>
-      <fieldset disabled={busy}>
-        <legend>Уровень вакансий <small>Без выбора — любой</small></legend>
-        <div className="chips">
-          {(Object.keys(jobLevels) as JobLevel[]).map(level => <label className="choice" key={level}>
-            <input type="checkbox" checked={preferredLevels.includes(level)} onChange={() => setPreferredLevels(toggle(preferredLevels, level))} />
-            <span>{jobLevels[level]}</span>
-          </label>)}
-        </div>
-      </fieldset>
-      {error && <p className="alert" role="alert">{error}</p>}
-      <button className="button primary wide" disabled={busy}>{busy ? "Сохраняем…" : "Сохранить интересы"} <span aria-hidden="true">→</span></button>
-    </form>
+    <section className="wizard stack" aria-busy={thinking}>
+      <div className="step-track" aria-hidden="true">{questions.slice(0, total).map((question, i) =>
+        <i key={question} className={i < step ? "done" : ""} />)}</div>
+      <small>Шаг {step} из {total}</small>
+      <h2 aria-live="polite">{questions[step - 1]}</h2>
+      {step <= 2 && <>
+        <textarea key={step} rows={4} maxLength={500} aria-label={questions[step - 1]}
+          value={step === 1 ? goal : experience} placeholder="Ответ в свободной форме"
+          onChange={event => (step === 1 ? setGoal : setExperience)(event.target.value)} />
+        <small>{step === 1 ? "Например, провести первое интервью или выложить свой сайт." : "Можно ответить «Пока ничего, хочу попробовать»."}</small>
+        <small>Можно пропустить. Ответы сохранятся в профиле и будут переданы NVIDIA для подсказок. Не указывай личные данные.</small>
+      </>}
+      {step === 3 && <div className="chips">{[1,2,3,4,5,6].map(year =>
+        <button key={year} className="pick" aria-pressed={course === year} disabled={thinking} onClick={() => setCourse(year)}>{year} курс</button>)}</div>}
+      {step === 4 && <>
+        {notice && <small>{notice} {suggestions.map(code => topics[code]).join(" · ")}</small>}
+        <input type="search" aria-label="Поиск интересов" placeholder="Найди тему" value={query} onChange={e => setQuery(e.target.value)} />
+        <strong>Выбрано {interests.length} · Нажми на тег, чтобы изменить выбор</strong>
+        <div className="chips topic-cloud">{visible.map(tag =>
+          <button key={tag.id} className="pick" aria-pressed={interests.includes(tag.id)}
+            onClick={() => { setManual(true); setInterests(toggle(interests, tag.id)); }}>#{topics[tag.code]}</button>)}
+          {!visible.length && <small>Попробуй другое название.</small>}</div>
+      </>}
+      {step === 5 && <>
+        <small>Покажем только выбранные типы. Пропусти, если подходят все.</small>
+        <div className="chips">{offeredTypes.map(type =>
+          <button key={type} className="pick" aria-pressed={kinds.includes(type)} onClick={() => setKinds(toggle(kinds, type))}>{types[type]}</button>)}</div>
+      </>}
+      {step === 6 && <div className="chips">
+        <button className="pick" aria-pressed={!levels.length} onClick={() => setLevels([])}>Любой уровень</button>
+        {(Object.keys(jobLevels) as JobLevel[]).map(level =>
+          <button key={level} className="pick" aria-pressed={levels.includes(level)} onClick={() => setLevels(toggle(levels, level))}>{jobLevels[level]}</button>)}
+      </div>}
+      <div className="step-nav">
+        {step > 1 && <button className="button" disabled={busy || thinking} onClick={() => setStep(step - 1)}>Назад</button>}
+        <button className="button primary" disabled={busy || thinking || (step === 3 && !course) || (step === 4 && !interests.length)}
+          onClick={next}>{thinking ? "Подбираем теги…" : busy ? "Сохраняем…" : step === total ? "Сохранить интересы" : "Далее →"}</button>
+      </div>
+    </section>
   </Setup>;
 }
-
 
 function Picks({ daily, onSources }: { daily: Daily; onSources: () => void }) {
   const subtitle = {
@@ -235,13 +233,15 @@ function Picks({ daily, onSources }: { daily: Daily; onSources: () => void }) {
       <p className="eyebrow">{daily.demo ? "Учебная подборка" : "Твоя подборка"}</p>
       <h1>Вот что тебе подходит</h1>
       {subtitle && <p className="muted" role="status">{subtitle}</p>}
+      {daily.report.map((row, i) => row.status === "ok" && row.cards !== undefined &&
+        <p className="muted" key={i}>Публикаций: {row.received} · Из кэша: {row.cached} · Отсеяно до ИИ: {row.outcomes?.filtered || 0} · Без предложения: {row.outcomes?.no_card || 0} · Без подтверждения темы: {row.outcomes?.no_topic_evidence || 0} · Истекли: {row.outcomes?.expired || 0} · Без ссылки: {row.outcomes?.no_verified_link || 0} · Ошибок: {row.missing} · До фильтров: {row.cards} · Показано: {daily.items.length}</p>)}
       {daily.report.filter(row => row.status === "error").map((row, index) => <p className="alert" key={index}>
         {row.source && <strong>{row.source.title || `${platforms[row.source.platform] || "Источник"} · ${row.source.username}`} — </strong>}
         {row.reason}
       </p>)}
     </section>
     <div className="picks-grid">{daily.items.map(item => <OpportunityCard key={item.id} item={item} />)}</div>
-    {["error", "interrupted"].includes(daily.status) &&
+    {(["error", "interrupted"].includes(daily.status) || daily.report.some(row => row.status === "error")) &&
       <button className="button" onClick={onSources}>Изменить источники или повторить сбор</button>}
   </>;
 }
@@ -295,7 +295,9 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
     void run(async () => {
       const updated = await api<{ profile: Profile }>("/profile/student", { method: "PUT", body: next });
       setProfile(updated.profile);
-      setView("sources");
+      const refreshed = await api<Daily>("/student/daily");
+      setDaily(refreshed);
+      setView(refreshed.status === "ready" ? "daily" : "sources");
     });
   }
 
@@ -318,7 +320,7 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
       {view === "loading" && error && <button className="button" onClick={() => window.location.reload()}>Повторить загрузку</button>}
       {view === "profile" && <ProfileForm profile={profile} tags={tags} busy={busy} onSave={save} />}
       {view === "sources" && daily && <SourcesForm saved={daily.sources} preset={daily.preset} demo={daily.demo_available}
-        report={daily.report} aiAvailable={daily.ai_available} prepared={daily.prepared_available} busy={busy} onStart={start} />}
+        aiAvailable={daily.ai_available} prepared={daily.prepared_available} busy={busy} onStart={start} />}
       {view === "daily" && daily && <Picks daily={daily} onSources={() => show("sources")} />}
     </main>
   </>;

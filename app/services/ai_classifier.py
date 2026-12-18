@@ -8,6 +8,8 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 
+from app.services.shared_reads import current
+
 from app.core.config import settings
 
 logger = logging.getLogger("uvicorn.error").getChild("myuni.nvidia")
@@ -73,12 +75,15 @@ class NVIDIAAIProvider:
             while self.retry_not_before > clock():
                 await asyncio.sleep(max(0, self.retry_not_before - clock()))
             try:
-                response = await client.post(
-                    f"{settings.NVIDIA_BASE_URL.rstrip('/')}/chat/completions",
-                    headers={"Authorization": f"Bearer {settings.NVIDIA_API_KEY}"},
-                    json=payload,
-                    timeout=settings.NVIDIA_TIMEOUT_SECONDS,
-                )
+                async with current().ai:
+                    while current().cooldown > clock():
+                        await asyncio.sleep(max(0, current().cooldown - clock()))
+                    response = await client.post(
+                        f"{settings.NVIDIA_BASE_URL.rstrip('/')}/chat/completions",
+                        headers={"Authorization": f"Bearer {settings.NVIDIA_API_KEY}"},
+                        json=payload,
+                        timeout=settings.NVIDIA_TIMEOUT_SECONDS,
+                    )
                 response.raise_for_status()
                 try:
                     return response.json()
@@ -89,6 +94,7 @@ class NVIDIAAIProvider:
                 if status == 429:
                     delay = retry_delay(exc.response, attempt)
                     self.retry_not_before = max(self.retry_not_before, clock() + delay)
+                    current().cooldown = max(current().cooldown, self.retry_not_before)
                     logger.warning("nvidia_http status=429 run=%s model=%s retry_after_seconds=%d",
                                    self.run_id, settings.NVIDIA_MODEL, delay)
                 if status not in {429, 500, 502, 503, 504} or attempt == settings.NVIDIA_MAX_RETRIES:

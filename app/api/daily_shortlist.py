@@ -11,6 +11,7 @@ from app.db.database import get_db
 from app.dependencies.auth import require_roles
 from app.schemas.shortlist import CollectionRequest
 from app.services.daily_shortlist import read_shortlist, start_shortlist
+from app.services.shared_reads import current
 from app.services.shortlist_collection import collect_daily
 from app.services.shortlist_demo import EXAMPLES
 
@@ -46,3 +47,28 @@ async def sample_post(slug: str, action: bool = False):
         '<!doctype html><html lang="ru"><meta charset="utf-8"><title>Учебный пример</title>'
         f'<main><h1>{escape(title)}</h1><p>{escape(body)}</p>{link}</main>'
     )
+
+
+@router.get("/telegram/search")
+async def search_telegram(q: str, user=student):
+    from app.services import telegram_reader
+    from app.services.student_sources import StudentSource
+
+    query = q.strip()
+    if not 3 <= len(query) <= 100:
+        raise HTTPException(422, "Введи от 3 до 100 символов.")
+    exact = query.startswith("@") or "/" in query
+    try:
+        username = StudentSource(platform="telegram", username=query).username
+    except ValueError:
+        if exact:
+            raise HTTPException(422, "Укажи публичную ссылку t.me или @username.") from None
+        username = None
+    if not current().allow(("search", user.id), 20):
+        raise HTTPException(429, "Слишком много поисков. Попробуй через минуту.")
+    try:
+        return await telegram_reader.search(settings, query, username, exact)
+    except telegram_reader.ReaderError as exc:
+        raise HTTPException(503, str(exc)) from None
+    except TimeoutError:
+        raise HTTPException(504, "Telegram не ответил вовремя.") from None

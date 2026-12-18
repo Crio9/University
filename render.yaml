@@ -4,7 +4,7 @@ services:
     runtime: docker
     plan: free
     region: frankfurt
-    branch: f/prepared-student-catalog
+    branch: future-main
     dockerCommand: sh scripts/start-hosted.sh
     healthCheckPath: /ready
     envVars:
@@ -13,11 +13,17 @@ services:
       - key: STUDENT_DEMO
         value: 'true'
       - key: STUDENT_PREPARED_CATALOG
-        value: 'true'
+        value: 'false'
       - key: DEBUG
         value: 'false'
       - key: PGSSLROOTCERT
         value: /etc/ssl/certs/ca-certificates.crt
+      - key: TELEGRAM_API_ID
+        sync: false
+      - key: TELEGRAM_API_HASH
+        sync: false
+      - key: TELEGRAM_SESSION
+        sync: false
       - key: NVIDIA_API_KEY
         sync: false
       - key: JWT_SECRET

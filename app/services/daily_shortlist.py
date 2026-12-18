@@ -45,17 +45,28 @@ async def start_shortlist(db, user_id, body, origin):
 
     # Lock the parent so concurrent starts cannot both create today's row.
     await db.scalar(select(User.id).where(User.id == user_id).with_for_update())
-    run = await db.get(DailyShortlist, (user_id, day))
+    # Reuse the newest snapshot instead of accumulating a copy for every day.
+    run = await db.scalar(select(DailyShortlist).where(DailyShortlist.user_id == user_id)
+                          .order_by(DailyShortlist.day.desc()).limit(1))
     sources = [source.model_dump(exclude_none=True) for source in body.sources]
-    if body.sources and run and run.run_token.startswith("ai-") and run.sources == sources and not body.telegram_exports:
-        if collection_waiting(run, now):
-            return "collecting", day, None
+    if run and collection_waiting(run, now):
+        if body.sources and run.sources == sources:
+            return "collecting", run.day, None
+        raise HTTPException(409, "Предыдущий сбор ещё идёт. Дождись его завершения.")
+    if run and run.day == day and body.sources and run.sources == sources:
         if run.items is not None and not body.retry:
             return "collected", day, None
 
     if run is None:
-        run = DailyShortlist(user_id=user_id, day=day)
+        run = DailyShortlist(user_id=user_id, day=day, attempts=0)
         db.add(run)
+    elif run.day != day:
+        run.day = day
+        run.attempts = 0
+    if body.sources:
+        if run.attempts >= settings.STUDENT_DAILY_COLLECTION_LIMIT:
+            raise HTTPException(429, "Лимит сборов на сегодня исчерпан. Новый лимит в 00:00 по Москве.")
+        run.attempts += 1
     token = PREPARED_RUN_TOKEN if prepared is not None else "ai-" + uuid4().hex[:29]
     run.run_token = token
     run.started_at = now
@@ -83,7 +94,7 @@ async def read_shortlist(db, user_id):
     profile, topics = await student_preferences(db, user_id)
     complete = profile is not None and opportunity_profile_complete(profile.course, topics)
     prepared = await prepared_catalog(db)
-    sources = [source for source in saved.sources if source.get("platform") in ("telegram", "telegram_export")] if saved else []
+    sources = [source for source in saved.sources if source.get("platform") == "telegram"] if saved else []
     result = {
         "day": day,
         "status": "new",

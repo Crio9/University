@@ -37,7 +37,7 @@ function Auth({ onLogin }: { onLogin: (token: string) => void }) {
     <main className="container setup-grid auth-grid">
       <aside className="setup-aside">
         <p className="eyebrow">Для студентов ДГТУ</p>
-        <h1>Возможности для старта в IT</h1>
+        <h1>Возможности для студентов</h1>
         <p className="muted">Стажировки, встречи и хакатоны из твоих источников. До трёх предложений по твоим интересам.</p>
       </aside>
       <section className="auth-panel">

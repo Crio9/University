@@ -1,4 +1,4 @@
-"""Ensure the six onboarding tags and optionally create a local demo login."""
+"""Ensure the onboarding tags and optionally create a local demo login."""
 
 import argparse
 import asyncio
@@ -13,14 +13,7 @@ from app.db.database import AsyncSessionLocal, engine
 from app.models import StudentProfile, Tag, User, student_interests
 from app.schemas.auth import LoginRequest
 
-TAGS = {
-    "BACKEND": "Backend",
-    "FRONTEND": "Frontend",
-    "AI_DATA": "AI/Data",
-    "SECURITY": "Информационная безопасность",
-    "DEVOPS": "DevOps",
-    "RESEARCH": "Исследования",
-}
+from app.services.topics import TAGS
 
 
 async def prepare(credentials: LoginRequest | None = None):

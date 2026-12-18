@@ -1,6 +1,5 @@
 """Regression coverage for the student path and the no-fallback contract."""
 
-import json
 from datetime import datetime, timezone
 
 import pytest
@@ -57,13 +56,12 @@ async def test_live_telegram_uses_model_and_keeps_only_verified_links(student, m
     monkeypatch.setattr(settings, "NVIDIA_API_KEY", "test-token")
     real_url = "https://example.com/apply"
 
-    async def telegram(source, export_text):
+    async def telegram(source):
         assert source.username == "company"
-        assert export_text is None
         return [
             TelegramMessage(source.username, 1, "Backend role", datetime.now(timezone.utc), (real_url,)),
             TelegramMessage(source.username, 2, "Backend role with no valid model output"),
-            TelegramMessage(source.username, 3, "Irrelevant chat"),
+            TelegramMessage(source.username, 3, "Backend chat"),
         ]
 
     batches = []
@@ -73,7 +71,7 @@ async def test_live_telegram_uses_model_and_keeps_only_verified_links(student, m
         if len(data["posts"]) == 1:
             return {"items": [{"index": 0, "card": None}]}
         assert len(data["posts"]) == 3
-        assert data["posts"][0]["links"] == (real_url,)
+        assert data["posts"][0]["link_count"] == 1 and real_url not in str(data)
         return {"items": [
             {"index": 0, "card": {"type": "junior_job", "title": "Инженер FastAPI", "topics": ["BACKEND"],
                                   "action_url": "https://unverified.example/hallucinated"}},
@@ -95,8 +93,8 @@ async def test_live_telegram_uses_model_and_keeps_only_verified_links(student, m
     assert batches[1] == ["Backend role with no valid model output"]
     assert len(batches) == 2
     assert not any(report["status"] == "error" for report in day["report"])
-    assert "post=https://t.me/company/1 status=card" in caplog.text
-    assert "post=https://t.me/company/2 status=no_card" in caplog.text
+    assert "status=card" in caplog.text and "https://t.me/company/" not in caplog.text
+    assert "status=no_card" in caplog.text
     assert (await client.post(DAILY + "/feedback", json={})).status_code == 404
 
     # Changing tags only filters the already collected candidate set.
@@ -120,7 +118,7 @@ async def test_unavailable_model_never_creates_live_cards(student, monkeypatch):
     assert (await client.post(DAILY, json=request)).status_code == 503
     monkeypatch.setattr(settings, "NVIDIA_API_KEY", "test-token")
 
-    async def telegram(source, export_text):
+    async def telegram(source):
         return [TelegramMessage(source.username, 1, "Backend developer: open call")]
 
     async def unavailable(*args):
@@ -153,47 +151,25 @@ async def test_prepared_and_demo_work_without_model(student, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_desktop_export_yields_card_with_link_from_the_original_message(student, monkeypatch):
+async def test_desktop_upload_is_rejected(student):
     client, _ = student
-    monkeypatch.setattr(settings, "NVIDIA_API_KEY", "test-token")
-    action_url = "https://example.com/apply"
-    export = json.dumps({
-        "name": "Private forum", "type": "private_group", "id": 12345,
-        "messages": [{
-            "type": "message", "id": 42, "date_unixtime": int(datetime.now(timezone.utc).timestamp()),
-            "text": ["Ищем стажёра Backend: ", {"type": "link", "text": action_url}],
-        }],
-    })
-
-    async def model(self, prompt, data):
-        post, = data["posts"]
-        assert post["links"] == (action_url,)
-        return {"items": [{"index": 0, "card": {
-            "type": "internship", "title": "Стажировка Backend", "topics": ["BACKEND"], "action_url": action_url,
-        }}]}
-
-    monkeypatch.setattr(NVIDIAAIProvider, "complete_json", model)
-    assert (await client.post(DAILY, json={"telegram_uploads": [export]})).status_code == 202
-    day = (await client.get(DAILY)).json()
-    card, = day["items"]
-    assert card["action_url"] == action_url
-    assert card["source_url"] is None
+    assert (await client.post(DAILY, json={"telegram_uploads": ["{}"]})).status_code == 422
 
 
 @pytest.mark.asyncio
 async def test_120_posts_retry_only_results_lost_from_first_pass(monkeypatch, caplog):
     from app.services.student_classifier import classify_posts
 
-    posts = [TelegramMessage("company", index, str(index)) for index in range(120)]
+    posts = [TelegramMessage("company", index, f"Python {index}") for index in range(120)]
     retried = []
 
     async def partial_model(self, prompt, data):
         batch = data["posts"]
         if len(batch) <= 3:
-            retried.extend(int(post["text"]) for post in batch)
+            retried.extend(int(post["text"].split()[-1]) for post in batch)
         return {"items": [
             {"index": post["index"], "card": None}
-            for post in batch if len(batch) <= 3 or int(post["text"]) < 31
+            for post in batch if len(batch) <= 3 or int(post["text"].split()[-1]) < 31
         ]}
 
     monkeypatch.setattr(NVIDIAAIProvider, "complete_json", partial_model)
@@ -226,3 +202,157 @@ async def test_client_handles_rate_limit_and_exposes_truncated_json(monkeypatch,
             await NVIDIAAIProvider(http).complete_json("Return JSON", {})
     assert len(statuses) == 2
     assert "nvidia_http status=429" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_follow_public_group_to_daily_card(student, monkeypatch):
+    from unittest.mock import AsyncMock
+    from telethon import types
+    from app.services import telegram_reader
+
+    client, _ = student
+    monkeypatch.setattr(settings, "NVIDIA_API_KEY", "fake")
+    monkeypatch.setattr(settings, "TELEGRAM_SESSION", "fake")
+    monkeypatch.setattr(settings, "TELEGRAM_API_ID", "123")
+    monkeypatch.setattr(settings, "TELEGRAM_API_HASH", "fake")
+    now = datetime.now(timezone.utc)
+    group = types.Channel(id=7, title="Backend", username="jobs_chat", megagroup=True,
+                          photo=types.ChatPhotoEmpty(), date=now)
+    private = types.Channel(id=8, title="Private", megagroup=True, photo=types.ChatPhotoEmpty(), date=now)
+    tg = AsyncMock()
+    tg.get_entity.return_value = group
+    tg.return_value = types.contacts.Found(
+        my_results=[], results=[types.PeerChannel(7), types.PeerChannel(8), types.PeerUser(1)],
+        chats=[group, private], users=[])
+    async def messages(chat, limit):
+        assert chat == group
+        yield types.Message(id=14, peer_id=types.PeerChannel(7), date=now, message="Backend internship")
+    tg.iter_messages = messages
+    monkeypatch.setattr(telegram_reader, "TelegramClient", lambda *args, **kwargs: tg)
+    monkeypatch.setattr(telegram_reader, "StringSession", lambda s: s)
+
+    async def model(self, prompt, data):
+        assert [p["text"] for p in data["posts"]] == ["Backend internship"]
+        return {"items": [{"index": 0, "card": {
+            "type": "internship", "title": "Стажировка Backend", "topics": ["BACKEND"]}}]}
+    monkeypatch.setattr(NVIDIAAIProvider, "complete_json", model)
+    endpoint = "/api/v1/student/telegram/search"
+    for query in ("группа", "@jobs_chat", "https://t.me/jobs_chat"):
+        response = await client.get(endpoint, params={"q": query})
+        assert response.json() == [{"username": "jobs_chat", "kind": "Группа", "title": "Backend"}]
+    assert (await client.get(endpoint, params={"q": "https://example.com/abc"})).status_code == 422
+    response = await client.post(DAILY, json={"sources": [{"platform": "telegram", "username": "jobs_chat"}]})
+    assert response.status_code == 202
+    day = (await client.get(DAILY)).json()
+    assert day["items"][0]["source_url"] == "https://t.me/jobs_chat/14"
+    assert day["sources"][0]["username"] == "jobs_chat"
+
+
+@pytest.mark.asyncio
+async def test_profile_suggestions_and_answers(student, monkeypatch):
+    client, _ = student
+    answers = {"goal": "Хочу провести интервью", "experience": "Пока ничего"}
+    result = await client.post("/api/v1/profile/suggest", json=answers)
+    assert result.json() == {"method": "local", "topics": ["USER_RESEARCH"]}
+    monkeypatch.setattr(settings, "NVIDIA_API_KEY", "test-token")
+    async def model(self, prompt, data):
+        assert data["answers"] == answers
+        return {"topics": ["USER_RESEARCH", "BAD_CODE", "UX", "UX"]}
+    monkeypatch.setattr(NVIDIAAIProvider, "complete_json", model)
+    result = await client.post("/api/v1/profile/suggest", json=answers)
+    assert result.json() == {"method": "ai", "topics": ["USER_RESEARCH", "UX"]}
+    profile = (await client.get("/api/v1/profile/me")).json()["profile"]
+    assert not profile["goal"]
+    saved = await client.put("/api/v1/profile/student", json=profile | answers)
+    assert saved.json()["profile"]["goal"] == answers["goal"]
+
+
+@pytest.mark.asyncio
+async def test_five_accounts_share_public_work_but_keep_their_own_filters(student, monkeypatch):
+    import asyncio
+    client, _ = student
+    monkeypatch.setattr(settings, "NVIDIA_API_KEY", "fake")
+    headers = [dict(Authorization=client.headers["Authorization"])]
+    for i in range(4):
+        creds = {"email": f"demo{i}@example.com", "password": "studentpassword"}
+        signed = await client.post("/api/v1/auth/register", json=creds | {"full_name": "Student"})
+        assert signed.is_success
+        token = (await client.post("/api/v1/auth/login", json=creds)).json()["access_token"]
+        headers.append({"Authorization": "Bearer " + token})
+    tags = (await client.get("/api/v1/tags")).json()
+    kinds = ["event", "grant", "hackathon", "internship", "junior_job"]
+    for auth, kind in zip(headers, kinds):
+        result = await client.put("/api/v1/profile/student", headers=auth,
+                                  json={"course": 4, "interest_ids": [tags[0]["id"]], "preferred_types": [kind]})
+        assert result.is_success
+    reads, calls = [], []
+    async def telegram(source):
+        reads.append(source.username)
+        await asyncio.sleep(.05)
+        return [TelegramMessage(source.username, i+1, f"Backend {i}") for i in range(60)]
+    async def model(self, prompt, data):
+        calls.append(len(data["posts"]))
+        await asyncio.sleep(.005)
+        return {"items": [{"index": p["index"], "card": {
+            "type": kinds[p["index"] % 5], "title": p["text"], "topics": ["BACKEND"]}}
+            for p in data["posts"]]}
+    monkeypatch.setattr(shortlist_collection, "read_student_source", telegram)
+    monkeypatch.setattr(NVIDIAAIProvider, "complete_json", model)
+    payload = {"sources": [{"platform": "telegram", "username": name} for name in ("source_a", "source_b")]}
+    responses = await asyncio.gather(*(client.post(DAILY, headers=auth, json=payload) for auth in headers))
+    assert all(r.status_code == 202 for r in responses)
+    for auth, kind in zip(headers, kinds):
+        result = (await client.get(DAILY, headers=auth)).json()
+        assert [card["type"] for card in result["items"]] == [kind] * 3
+    assert sorted(reads) == ["source_a", "source_b"]
+    assert calls == [6] * 20
+
+
+@pytest.mark.asyncio
+async def test_daily_budget_survives_demo_and_rolls_snapshot(student, monkeypatch):
+    from app.models.daily_shortlist import DailyShortlist
+    from datetime import timedelta
+    from sqlalchemy import select
+    client, sessions = student
+    monkeypatch.setattr(settings, "STUDENT_DEMO", True)
+    monkeypatch.setattr(settings, "NVIDIA_API_KEY", "fake")
+    monkeypatch.setattr(settings, "STUDENT_DAILY_COLLECTION_LIMIT", 1)
+    async def telegram(source):
+        return [TelegramMessage(source.username, 1, "привет")]
+    monkeypatch.setattr(shortlist_collection, "read_student_source", telegram)
+    request = {"sources": [{"platform": "telegram", "username": "channel_a"}], "retry": True}
+    assert (await client.post(DAILY, json=request)).status_code == 202
+    assert (await client.post(DAILY, json={"demo": True})).status_code == 202
+    assert (await client.post(DAILY, json=request)).status_code == 429
+    async with sessions.begin() as db:
+        row = await db.scalar(select(DailyShortlist))
+        row.day -= timedelta(days=1)
+    assert (await client.post(DAILY, json=request)).status_code == 202
+    async with sessions() as db:
+        row, = (await db.scalars(select(DailyShortlist))).all()
+        assert row.attempts == 1 and row.items == []
+
+
+@pytest.mark.asyncio
+async def test_retention_preserves_source_and_legacy_rows(student):
+    from app.models.daily_shortlist import DailyShortlist
+    from app.services.retention import expire_snapshots
+    from datetime import timedelta
+    from sqlalchemy import select
+    client, sessions = student
+    now = datetime.now(timezone.utc)
+    sources = [{"platform": "telegram", "username": "channel_a"}]
+    async with sessions.begin() as db:
+        from app.models import User
+        uid = await db.scalar(select(User.id))
+        for days, attempts in [(0, 1), (2, 1), (3, 0)]:
+            stamp = now - timedelta(days=days)
+            db.add(DailyShortlist(user_id=uid, day=stamp.date(), started_at=stamp, attempts=attempts,
+                                  run_token="ai-test", demo=False, sources=sources,
+                                  report=[], raw_ids=[], items=[{"test": True}]))
+        await db.flush()
+        await expire_snapshots(db, now)
+    async with sessions() as db:
+        today, old, legacy = (await db.scalars(select(DailyShortlist).order_by(DailyShortlist.day.desc()))).all()
+        assert old.items is None and old.report is None and old.sources == sources
+        assert today.items and legacy.items

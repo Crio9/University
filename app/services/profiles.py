@@ -34,6 +34,8 @@ async def read_profile(db: AsyncSession, user: User):
         profile = await db.get(StudentProfile, user.id)
         interests = (await db.execute(interest_query(user.id))).all()
         data = {
+            "goal": (profile.goal or "") if profile else "",
+            "experience": (profile.experience or "") if profile else "",
             "course": profile.course if profile else None,
             "interest_ids": [tag_id for tag_id, _ in interests],
             "preferred_types": (profile.preferred_types or []) if profile else [],
@@ -56,6 +58,9 @@ async def update_student_profile(db: AsyncSession, user: User, data: StudentProf
     if profile is None:
         profile = StudentProfile(user_id=user.id)
         db.add(profile)
+    for key in ("goal", "experience"):
+        if key in data.model_fields_set:
+            setattr(profile, key, getattr(data, key).strip())
     profile.course = data.course
     profile.preferred_types = list(dict.fromkeys(data.preferred_types))
     profile.preferred_job_levels = list(dict.fromkeys(data.preferred_job_levels))

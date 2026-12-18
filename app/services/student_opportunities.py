@@ -6,6 +6,7 @@ from hashlib import sha256
 
 from pydantic import TypeAdapter
 
+from app.services.topics import practical_tasks, fits_experience
 from app.schemas.opportunity import JobLevel, OpportunityTopic, ReviewedOpportunity
 
 
@@ -33,6 +34,7 @@ CANDIDATES = TypeAdapter(list[StudentOpportunity])
 
 def pick_students_cards(candidates, profile, topics, now):
     ranked = []
+    tasks = practical_tasks(profile.goal or "")
     levels = set(profile.preferred_job_levels or [])
     for candidate in candidates:
         card = candidate.card
@@ -41,14 +43,22 @@ def pick_students_cards(candidates, profile, topics, now):
             continue
         if card.courses and profile.course not in card.courses:
             continue
-        if levels and candidate.job_levels and levels.isdisjoint(candidate.job_levels):
+        if profile.preferred_types and card.type not in profile.preferred_types:
+            continue
+        if card.type == "junior_job" and levels and levels.isdisjoint(candidate.job_levels or ("unknown",)):
             continue
 
         preferred = card.type in (profile.preferred_types or [])
         reasons = [f"По интересу {topic}" for topic in overlap]
         if preferred:
             reasons.append("Вы выбрали этот тип возможности")
-        score = 2 * len(overlap) + preferred
+        score = 2 * len(overlap)
+        if tasks & practical_tasks(card.summary):
+            score += 3
+            reasons.append("В программе есть практика по твоей цели")
+        if fits_experience(profile.experience, card.conditions):
+            score += 1
+            reasons.append("Условия перекликаются с твоим опытом")
         deadline = card.deadline.timestamp() if card.deadline else float("inf")
         published = candidate.published_at.timestamp() if candidate.published_at else 0
         rank = (-score, -candidate.ai_priority, deadline, -published, candidate.id)

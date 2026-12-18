@@ -42,6 +42,7 @@ export function OpportunityCard({ item }: { item: Opportunity }) {
         <h3>Почему тебе подходит</h3>
         <p>{interests.length > 0 && <>Совпадает с твоими интересами <strong>{interests.join(", ")}</strong>.</>}
           {preferred && <>{interests.length > 0 && " "}Этот тип есть в твоих предпочтениях.</>}</p>
+        {item.match_reasons.filter(reason => reason.startsWith("В программе") || reason.startsWith("Условия")).map(reason => <p key={reason}>{reason}.</p>)}
       </div>}
       <div className="card-facts">
         <div className="practical">

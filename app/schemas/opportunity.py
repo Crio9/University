@@ -6,7 +6,16 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, HttpUrl
 
 OpportunityType = Literal["internship", "junior_job", "hackathon", "grant", "event", "learning"]
 JobLevel = Literal["junior", "middle", "senior", "lead", "unknown"]
-OpportunityTopic = Literal["BACKEND", "FRONTEND", "AI_DATA", "SECURITY", "DEVOPS", "RESEARCH"]
+OpportunityTopic = Literal[
+    'BACKEND', 'FRONTEND', 'AI_DATA', 'SECURITY', 'DEVOPS', 'RESEARCH',
+    'ML', 'NLP', 'CV', 'ANALYTICS', 'DATA_ENG', 'DB',
+    'WEB', 'MOBILE', 'QA', 'CLOUD', 'NETWORKS', 'EMBEDDED',
+    'ROBOTICS', 'GAMEDEV', 'UX', 'ALGORITHMS', 'PYTHON', 'JAVA',
+    'JS', 'CPP', 'GO', 'DOTNET', 'USER_RESEARCH', 'PRODUCT',
+    'STARTUPS', 'MARKETING', 'MEDIA', 'ART', 'FINANCE', 'LAW',
+    'HR', 'PSYCHOLOGY', 'EDUCATION', 'LANGUAGES', 'ENGINEERING', 'ARCHITECTURE',
+    'SCIENCE', 'HEALTH', 'ECOLOGY', 'VOLUNTEER', 'SPORT',
+]
 OPPORTUNITY_TOPICS = frozenset(get_args(OpportunityTopic))
 PublicationState = Literal["draft", "published", "rejected", "archived"]
 
