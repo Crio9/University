@@ -6,8 +6,6 @@ demo_env=${MYUNI_DEMO_ENV_FILE:-.env}
 [[ "$demo_env" = /* ]] || demo_env="$root/$demo_env"
 project=${MYUNI_DEMO_PROJECT:-myuni-defense-demo}
 volume="${project}_postgres_data"
-accounts_dir="$root/.local/accounts"
-accounts_file="$accounts_dir/$project.json"
 
 fail() {
   printf 'MyUni: %s\n' "$1" >&2
@@ -47,7 +45,6 @@ if [[ ! -f "$demo_env" ]]; then
     cat > "$demo_env" <<EOF
 ENVIRONMENT=production
 DEBUG=false
-STUDENT_DEMO=true
 POSTGRES_USER=uni
 POSTGRES_DB=uni_service
 POSTGRES_PASSWORD=$postgres_password
@@ -62,8 +59,8 @@ fi
 compose_env=(env)
 for key in COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_PROJECT_NAME COMPOSE_REMOVE_ORPHANS \
   POSTGRES_USER POSTGRES_DB POSTGRES_PASSWORD DATABASE_URL ALEMBIC_DATABASE_URL \
-  BACKEND_PORT JWT_SECRET ACCESS_TOKEN_EXPIRE_MINUTES ENVIRONMENT DEBUG STUDENT_DEMO APP_NAME \
-  STUDENT_PREPARED_CATALOG STUDENT_DAILY_COLLECTION_LIMIT STUDENT_AI_COLLECTION_TIMEOUT_SECONDS TELEGRAM_API_ID TELEGRAM_API_HASH TELEGRAM_SESSION NVIDIA_API_KEY NVIDIA_BASE_URL NVIDIA_MODEL NVIDIA_TIMEOUT_SECONDS NVIDIA_MAX_RETRIES AI_PROCESSING_CONCURRENCY; do
+  BACKEND_PORT JWT_SECRET ACCESS_TOKEN_EXPIRE_MINUTES ENVIRONMENT DEBUG APP_NAME \
+  STUDENT_DAILY_COLLECTION_LIMIT STUDENT_AI_COLLECTION_TIMEOUT_SECONDS TELEGRAM_API_ID TELEGRAM_API_HASH TELEGRAM_SESSION NVIDIA_API_KEY NVIDIA_BASE_URL NVIDIA_MODEL NVIDIA_TIMEOUT_SECONDS NVIDIA_MAX_RETRIES AI_PROCESSING_CONCURRENCY; do
   compose_env+=(-u "$key")
 done
 compose=("${compose_env[@]}" "${docker_cli[@]}" compose --project-directory "$root" \
@@ -75,37 +72,12 @@ db_id=$("${compose[@]}" ps -q db)
 volume=$("${docker_cli[@]}" inspect --format \
   '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{if .Name}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}' \
   "$db_id")
-account_input=/dev/null
-seed_args=()
-if [[ ${MYUNI_DEMO_ACCOUNTS:-1} != 0 ]]; then
-  mkdir -p -m 700 "$accounts_dir"
-  if [[ ! -e "$accounts_file" && ! -L "$accounts_file" ]]; then
-    suffix=$(openssl rand -hex 8)
-    student_password=$(openssl rand -hex 20)
-    (
-      umask 077
-      set -o noclobber
-      cat > "$accounts_file" <<EOF
-{
-  "student": {"email": "student.demo.$suffix@example.org", "password": "$student_password"}
-}
-EOF
-    )
-  fi
-  [[ ! -L "$accounts_file" && -f "$accounts_file" && -r "$accounts_file" ]] || fail "Файл входа в демо-аккаунты недоступен: $accounts_file"
-  account_input=$accounts_file
-  seed_args=(--accounts-stdin)
-fi
 "${compose[@]}" run --rm --no-deps --build -T backend sh -ec '
   python -m scripts.check_demo_db "$1" "$2" "$3"
-  shift 3
   alembic upgrade head
-  python -m scripts.prepare_demo "$@"
-' prepare-demo "$project" "$volume" "$demo_env" "${seed_args[@]}" < "$account_input"
+  python -m scripts.seed_tags
+' prepare-demo "$project" "$volume" "$demo_env"
 # PostgreSQL was checked above. Starting the API must not reconfigure its dependency.
 "${compose[@]}" up -d --no-build --no-deps --wait backend
 address=$("${compose[@]}" port backend 8000)
 echo "Студенческая площадка: http://$address/"
-if [[ "$account_input" != /dev/null ]]; then
-  printf 'Данные входа студента: %s\n' "$accounts_file"
-fi

@@ -14,13 +14,13 @@
 
 Для реальной подборки заполни в `.env` значения `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` из [Telegram API tools](https://my.telegram.org/apps) и `NVIDIA_API_KEY`. Для чтения рекомендуется отдельный пользовательский аккаунт. Выполни один раз `.venv/bin/python -m scripts.telegram_login`, введи телефон, код и при необходимости пароль 2FA только в терминале. Скрипт запишет `TELEGRAM_SESSION` в локальный `.env`. Сессия даёт доступ к аккаунту, не публикуй её.
 
-Запусти `bash scripts/start-local.sh` и открой http://127.0.0.1:18002. Скрипт создаёт отдельную базу в `.local/development`. Остановка через Ctrl+C. После изменения ключей перезапусти сервер. Без ключей доступен учебный пример.
+Запусти `bash scripts/start-local.sh` и открой http://127.0.0.1:18002. Скрипт создаёт отдельную базу в `.local/development`. Остановка через Ctrl+C. После изменения ключей перезапусти сервер. Для сбора нужен ключ NVIDIA.
 
 Зарегистрируйся, заполни профиль, открой «Источники». Введи название, @username или ссылку https://t.me/username. Нажми Follow и «Собрать подборку». Выбор сохраняется при сборе. Follow не вступает в группу. Telethon читает до 60 текстовых сообщений из последних 180 на источник. В NVIDIA уходят отобранные тексты с частичным маскированием контактов. Адреса ссылок остаются на сервере. Результат появляется в MyUni. Без сессии доступен ручной ввод для веб-превью каналов.
 
 ### Docker Compose
 
-Из корня проекта запусти `bash scripts/start-demo.sh`. Нужны Docker Compose и OpenSSL. Скрипт напечатает адрес и путь к данным демо-студента. Учебная подборка использует готовые карточки и работает без ключа. Для своих источников задай `NVIDIA_API_KEY` в локальном `.env` и повтори запуск.
+Из корня проекта запусти `bash scripts/start-demo.sh`. Нужны Docker Compose и OpenSSL. Зарегистрируйся по адресу, который напечатает скрипт. Ключи Telegram и NVIDIA укажи в .env перед запуском.
 
 ### Проверка чтения Telegram через MTProto
 
@@ -41,7 +41,7 @@ python -m scripts.inspect_telegram_history @username --limit 5
 
 ## Render
 
-`scripts/start-hosted.sh` применяет миграции, подготавливает теги и запускает FastAPI. Для живой подборки в Render для поиска и чтения через Telethon нужны `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `TELEGRAM_SESSION`, а для приложения — `NVIDIA_API_KEY`, `DATABASE_URL`, `ALEMBIC_DATABASE_URL` и `JWT_SECRET`. При `STUDENT_DEMO=true` доступен учебный пример. При `STUDENT_PREPARED_CATALOG=true` и наличии снимка в PostgreSQL доступен готовый каталог. Совместимый снимок можно загрузить командой `python -m scripts.prepare_student_catalog --load snapshot.json`.
+`scripts/start-hosted.sh` применяет миграции, подготавливает теги и запускает FastAPI. Для живой подборки в Render для поиска и чтения через Telethon нужны `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `TELEGRAM_SESSION`, а для приложения — `NVIDIA_API_KEY`, `DATABASE_URL`, `ALEMBIC_DATABASE_URL` и `JWT_SECRET`.
 
 Перед первым переходом со старого деплоя на `future-main` сделай резервную копию PostgreSQL. Унаследованная миграция 0015 удаляет таблицы старой ленты, сохранённого, расписания и обращений. В новых изменениях хранящиеся данные университета и старых реакций оставлены в базе для возможного восстановления.
 
@@ -50,3 +50,14 @@ python -m scripts.inspect_telegram_history @username --limit 5
 В Render → Logs поиск по `nvidia_summary` показывает итог сбора и его `run`. Строки `nvidia_post` с тем же `run` показывают решение по сокращённому хешу публикации. `card` означает, что карточка создана, `no_card` — модель вернула решение без карточки, `expired` и `no_verified_link` — фильтры сервера, `unclassified` — пригодного ответа нет. В лог входят тип и теги принятой карточки. Текст сообщений, полные ответы модели и ключи в журнал не попадают.
 
 После сохранения интересов при наличии готовой подборки она пересчитывается без повторного вызова NVIDIA. Для обновления постов открой «Источники» и запусти сбор заново.
+
+## Как проследить один клик от React до Python
+
+1. Открой [Student.tsx](frontend/src/Student.tsx). В компоненте `SourcesForm` переменная `rows` хранит выбранные источники. Функция `follow` меняет список на экране. Она не подписывает аккаунт в Telegram.
+2. В [TelegramSearch.tsx](frontend/src/TelegramSearch.tsx) найди `useEffect`. Он ждёт паузы при вводе названия, затем запрашивает результаты поиска. Кнопка Follow вызывает переданную из родительского компонента функцию.
+3. Вернись в `SourcesForm`. Кнопка «Собрать подборку» вызывает `submit`, затем `onStart`. Родитель передал туда функцию `start`. Она использует [api.ts](frontend/src/api.ts) для отправки POST на `/api/v1/student/daily`.
+4. Открой [daily_shortlist.py](app/api/daily_shortlist.py). Обработчик `start_daily` проверяет запрос через [схему](app/schemas/shortlist.py), регистрирует сбор и запускает [фоновую задачу](app/services/shortlist_collection.py).
+5. [Telethon](app/services/telegram_reader.py) читает сообщения. [Классификатор](app/services/student_classifier.py) собирает карточки. [Фильтр](app/services/student_opportunities.py) сопоставляет их с интересами при чтении подборки.
+6. В `Student.tsx` найди `setTimeout`. Пока сбор идёт, интерфейс раз в две секунды проверяет результат через GET. Компонент `Picks` передаёт каждую карточку в [OpportunityCard.tsx](frontend/src/OpportunityCard.tsx).
+
+Для практики открой в браузере F12 → Network → Fetch/XHR. Сравни запросы при поиске, нажатии Follow и запуске сбора. Вкладка Payload показывает отправленные данные, Response — ответ сервера. Не публикуй заголовки авторизации.

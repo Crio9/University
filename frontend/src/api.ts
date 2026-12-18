@@ -120,13 +120,9 @@ export interface Opportunity {
 export interface Daily {
   day: string;
   status: "new" | "collecting" | "interrupted" | "error" | "profile_needed" | "ready";
-  demo_available: boolean;
   ai_available: boolean;
-  prepared_available: boolean;
-  classifier: "nvidia" | "prepared" | "demo" | null;
-  demo: boolean;
+  classifier: "nvidia" | null;
   sources: Source[];
-  preset: "default" | null;
   profile_complete: boolean;
   report: (
     | { source: Source | null; status: "error"; reason: string }
@@ -135,9 +131,7 @@ export interface Daily {
   items: Opportunity[];
 }
 
-export type Collection = { demo: true; retry?: boolean }
-  | { preset: "default"; retry?: boolean }
-  | { sources: Source[]; retry?: boolean };
+export type Collection = { sources: Source[]; retry?: boolean };
 
 type RequestOptions = {
   method?: "GET" | "POST" | "PUT";

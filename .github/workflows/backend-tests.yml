@@ -72,7 +72,7 @@ jobs:
           print('Alembic single head:', heads[0])
           PY
           alembic upgrade head
-          python -m scripts.prepare_demo
+          python -m scripts.seed_tags
           python - <<'PY'
           import asyncio
           from sqlalchemy import text
@@ -116,7 +116,7 @@ jobs:
       - name: Apply migrations and seed inside backend container
         run: |
           docker compose -p myuni-sprint3-ci exec -T backend alembic upgrade head
-          docker compose -p myuni-sprint3-ci exec -T backend python -m scripts.prepare_demo
+          docker compose -p myuni-sprint3-ci exec -T backend python -m scripts.seed_tags
           docker compose -p myuni-sprint3-ci exec -T backend alembic current
       - name: Verify HTTP health and OpenAPI
         run: |

@@ -10,11 +10,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.config import settings
 from app.db.database import get_db
 from app.main import app
-from app.models import Base, PreparedCatalog, Tag
+from app.models import Base, Tag
 from app.services import shortlist_collection
 from app.services.ai_classifier import NVIDIAAIProvider
-from app.services.shortlist_demo import demo_candidates
-from app.services.student_opportunities import CANDIDATES
 from app.services.telegram_source import TelegramMessage
 
 DAILY = "/api/v1/student/daily"
@@ -133,21 +131,30 @@ async def test_unavailable_model_never_creates_live_cards(student, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_prepared_and_demo_work_without_model(student, monkeypatch):
+@pytest.mark.parametrize("demo,token", [(False, "prepared-catalog"), (True, "ai-old")])
+async def test_legacy_results_are_ignored_and_replaced(student, monkeypatch, demo, token):
+    from app.models.daily_shortlist import DailyShortlist
+    from app.models.user import User
+    from sqlalchemy import select
     client, sessions = student
-    monkeypatch.setattr(settings, "STUDENT_DEMO", True)
-    monkeypatch.setattr(settings, "STUDENT_PREPARED_CATALOG", True)
     now = datetime.now(timezone.utc)
-    cards = demo_candidates("http://test", now)
+    day = (await client.get(DAILY)).json()["day"]
     async with sessions.begin() as db:
-        db.add(PreparedCatalog(id=1, prepared_at=now, candidates=CANDIDATES.dump_python(cards, mode="json"), report=[]))
-
-    for payload, classifier in [({"preset": "default"}, "prepared"), ({"demo": True}, "demo")]:
-        assert (await client.post(DAILY, json=payload)).status_code == 202
-        day = (await client.get(DAILY)).json()
-        assert day["classifier"] == classifier
-        card, = day["items"]
-        assert (await client.get(card["source_url"])).is_success
+        db.add(DailyShortlist(user_id=await db.scalar(select(User.id)),
+            day=datetime.fromisoformat(day).date(), started_at=now, demo=demo,
+            run_token=token, sources=[], raw_ids=[], report=[{"status": "error"}], items=[{}]))
+    state = (await client.get(DAILY)).json()
+    assert state["status"] == "new" and not state["items"] and not state["report"]
+    for payload in [{"preset": "default"}, {"demo": True}, {"sources": []}]:
+        assert (await client.post(DAILY, json=payload)).status_code == 422
+    monkeypatch.setattr(settings, "NVIDIA_API_KEY", "fake")
+    async def telegram(source):
+        return [TelegramMessage(source.username, 1, "привет")]
+    monkeypatch.setattr(shortlist_collection, "read_student_source", telegram)
+    request = {"sources": [{"platform": "telegram", "username": "channel_a"}]}
+    assert (await client.post(DAILY, json=request)).status_code == 202
+    state = (await client.get(DAILY)).json()
+    assert state["classifier"] == "nvidia" and state["sources"] == request["sources"]
 
 
 @pytest.mark.asyncio
@@ -309,12 +316,11 @@ async def test_five_accounts_share_public_work_but_keep_their_own_filters(studen
 
 
 @pytest.mark.asyncio
-async def test_daily_budget_survives_demo_and_rolls_snapshot(student, monkeypatch):
+async def test_daily_budget_rejects_demo_and_rolls_snapshot(student, monkeypatch):
     from app.models.daily_shortlist import DailyShortlist
     from datetime import timedelta
     from sqlalchemy import select
     client, sessions = student
-    monkeypatch.setattr(settings, "STUDENT_DEMO", True)
     monkeypatch.setattr(settings, "NVIDIA_API_KEY", "fake")
     monkeypatch.setattr(settings, "STUDENT_DAILY_COLLECTION_LIMIT", 1)
     async def telegram(source):
@@ -322,7 +328,7 @@ async def test_daily_budget_survives_demo_and_rolls_snapshot(student, monkeypatc
     monkeypatch.setattr(shortlist_collection, "read_student_source", telegram)
     request = {"sources": [{"platform": "telegram", "username": "channel_a"}], "retry": True}
     assert (await client.post(DAILY, json=request)).status_code == 202
-    assert (await client.post(DAILY, json={"demo": True})).status_code == 202
+    assert (await client.post(DAILY, json={"demo": True})).status_code == 422
     assert (await client.post(DAILY, json=request)).status_code == 429
     async with sessions.begin() as db:
         row = await db.scalar(select(DailyShortlist))

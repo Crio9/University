@@ -153,23 +153,6 @@ a, button { -webkit-tap-highlight-color: transparent; }
 .choice input:disabled { cursor: wait; }
 .profile-form, .source-form { margin-top: 1.65rem; }
 .profile-form > .primary { margin-top: .6rem; }
-fieldset.source-options { display: grid; gap: .65rem; }
-.source-pack {
-  display: flex;
-  align-items: flex-start;
-  gap: .85rem;
-  cursor: pointer;
-  padding: .85rem 1rem;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: var(--surface);
-  transition: border-color .18s ease, background .18s ease;
-}
-.source-pack:hover { border-color: #91afed; }
-.source-pack:has(input:checked) { border-color: #6a93e9; background: #ecf3ff; }
-.source-pack input { margin: .31rem 0 0; accent-color: var(--primary); }
-.source-pack strong { display: block; font-size: .97rem; }
-.source-pack small { display: block; margin: .15rem 0 0; }
 .source-custom { padding: 1rem; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
 .source-custom summary { width: fit-content; cursor: pointer; color: var(--accent); font-weight: 620; }
 .source-custom .stack { margin-top: .85rem; }

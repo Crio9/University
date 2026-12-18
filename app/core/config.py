@@ -8,8 +8,6 @@ class Settings(BaseSettings):
     APP_NAME: str = "University Service"
     ENVIRONMENT: Literal["development", "test", "production"] = "development"
     DEBUG: bool = True
-    STUDENT_DEMO: bool = False
-    STUDENT_PREPARED_CATALOG: bool = False
     DATABASE_URL: str = "postgresql+asyncpg://uni:uni@localhost:5432/uni_service"
     ALEMBIC_DATABASE_URL: str = (
         "postgresql+psycopg2://uni:uni@localhost:5432/uni_service"

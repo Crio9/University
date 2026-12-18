@@ -10,10 +10,6 @@ services:
     envVars:
       - key: ENVIRONMENT
         value: production
-      - key: STUDENT_DEMO
-        value: 'true'
-      - key: STUDENT_PREPARED_CATALOG
-        value: 'false'
       - key: DEBUG
         value: 'false'
       - key: PGSSLROOTCERT

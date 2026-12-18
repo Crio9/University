@@ -15,10 +15,10 @@ if ! pg_ctl status >/dev/null; then
 fi
 export DATABASE_URL="postgresql+asyncpg:///postgres?host=$root"
 export ALEMBIC_DATABASE_URL="postgresql+psycopg2:///postgres?host=$root"
-export ENVIRONMENT=development DEBUG=false STUDENT_DEMO=true STUDENT_PREPARED_CATALOG=false
+export ENVIRONMENT=development DEBUG=false
 if [[ ! -s "$root/secret" ]]; then openssl rand -hex 32 > "$root/secret"; fi
 export JWT_SECRET="$(cat "$root/secret")"
 alembic upgrade head
-python -m scripts.prepare_demo
+python -m scripts.seed_tags
 npm --prefix frontend run build
 uvicorn app.main:app --host 127.0.0.1 --port 18002

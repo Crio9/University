@@ -28,14 +28,12 @@ function Setup({ step, children }: { step: "sources" | "profile"; children: Reac
   </div>;
 }
 
-function SourcesForm({ saved, preset, demo, aiAvailable, prepared, busy, onStart }: {
-  saved: Source[]; preset: Daily["preset"]; demo: boolean; aiAvailable: boolean;
-  prepared: boolean; busy: boolean; onStart: (value: Collection) => void;
+function SourcesForm({ saved, aiAvailable, busy, onStart }: {
+  saved: Source[]; aiAvailable: boolean;
+  busy: boolean; onStart: (value: Collection) => void;
 }) {
-  const active = preset ? [] : saved;
-  const [custom, setCustom] = useState(active.length > 0 || !prepared);
   const [rows, setRows] = useState<SourceRow[]>(() => (
-    active.length ? active.map(({ username }, id) => ({ id, username })) : [{ id: 0, username: "" }]
+    saved.length ? saved.map(({ username }, id) => ({ id, username })) : [{ id: 0, username: "" }]
   ));
   const submitting = busy;
   const [nextId, setNextId] = useState(rows.length);
@@ -60,10 +58,6 @@ function SourcesForm({ saved, preset, demo, aiAvailable, prepared, busy, onStart
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    if (!custom) {
-      onStart({ preset: "default" });
-      return;
-    }
     const sources = rows.map(row => telegram(row.username.trim())).filter(source => source.username);
     if (!sources.length) return setError("Выбери хотя бы один источник.");
     onStart({ sources });
@@ -71,22 +65,9 @@ function SourcesForm({ saved, preset, demo, aiAvailable, prepared, busy, onStart
 
   return <Setup step="sources">
     <h2>Где искать?</h2>
-    <p className="muted">Выбери готовый набор или добавь свои источники. Подборка учитывает интересы и уровень вакансий.</p>
+    <p className="muted">Найди публичный канал или группу Telegram. Подборка учитывает интересы и уровень вакансий.</p>
     <form className="stack source-form" onSubmit={submit}>
-      {prepared && <fieldset className="source-options" disabled={submitting}>
-        <legend>Источники подборки</legend>
-        <label className="source-pack">
-          <input type="radio" name="source-selection" checked={!custom}
-            onChange={() => { setCustom(false); setError(""); }} />
-          <span><strong>Готовый каталог</strong><small>Карточки уже собраны.</small></span>
-        </label>
-        <label className="source-pack">
-          <input type="radio" name="source-selection" checked={custom}
-            onChange={() => { setCustom(true); setError(""); }} />
-          <span><strong>Свои источники</strong><small>Найди канал или группу Telegram.</small></span>
-        </label>
-      </fieldset>}
-      {custom && <div className="stack source-custom">
+      <div className="stack source-custom">
         <TelegramSearch selected={selected} full={!empty && rows.length >= 3} disabled={submitting} follow={follow} />
         <strong>Мои источники</strong>
         <small>Нажми Follow или вставь ссылку вручную. До трёх источников по 60 сообщений. MyUni сохранит выбор и отправит отобранные тексты в NVIDIA.</small>
@@ -107,16 +88,11 @@ function SourcesForm({ saved, preset, demo, aiAvailable, prepared, busy, onStart
           setRows(current => [...current, { username: "", id: nextId }]);
           setNextId(nextId + 1);
         }}>+ Добавить источник</button>}
-      </div>}
+      </div>
       {error && <p className="alert" role="alert">{error}</p>}
-      {custom && !aiAvailable && <p className="muted">Для сбора нужен ключ NVIDIA_API_KEY. После настройки перезапусти сервер.</p>}
-      <button className="button primary wide" disabled={submitting || (custom && !aiAvailable)}>{submitting ? "Загрузка…" : prepared && !custom ? "Открыть подборку" : "Собрать подборку"} <span aria-hidden="true">→</span></button>
+      {!aiAvailable && <p className="muted">Сбор подборок временно недоступен. Не настроен сервис ИИ.</p>}
+      <button className="button primary wide" disabled={submitting || !aiAvailable}>{submitting ? "Загрузка…" : "Собрать подборку"} <span aria-hidden="true">→</span></button>
     </form>
-    {demo && <div className="inline-buttons under-form">
-      <button type="button" className="text-button" disabled={submitting} onClick={() => onStart({ demo: true })}>
-        Попробовать на учебных публикациях
-      </button>
-    </div>}
   </Setup>;
 }
 
@@ -230,7 +206,7 @@ function Picks({ daily, onSources }: { daily: Daily; onSources: () => void }) {
 
   return <>
     <section className="picks-intro">
-      <p className="eyebrow">{daily.demo ? "Учебная подборка" : "Твоя подборка"}</p>
+      <p className="eyebrow">Твоя подборка</p>
       <h1>Вот что тебе подходит</h1>
       {subtitle && <p className="muted" role="status">{subtitle}</p>}
       {daily.report.map((row, i) => row.status === "ok" && row.cards !== undefined &&
@@ -319,8 +295,8 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
       {view === "loading" && !error && <p className="page-space" role="status">Загружаем настройки…</p>}
       {view === "loading" && error && <button className="button" onClick={() => window.location.reload()}>Повторить загрузку</button>}
       {view === "profile" && <ProfileForm profile={profile} tags={tags} busy={busy} onSave={save} />}
-      {view === "sources" && daily && <SourcesForm saved={daily.sources} preset={daily.preset} demo={daily.demo_available}
-        aiAvailable={daily.ai_available} prepared={daily.prepared_available} busy={busy} onStart={start} />}
+      {view === "sources" && daily && <SourcesForm saved={daily.sources}
+        aiAvailable={daily.ai_available} busy={busy} onStart={start} />}
       {view === "daily" && daily && <Picks daily={daily} onSources={() => show("sources")} />}
     </main>
   </>;
