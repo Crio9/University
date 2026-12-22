@@ -50,6 +50,11 @@ VOCABULARY = {
     "VOLUNTEER": ("Волонтёрство", r"волонт[её]р|добровольче|благотворит"),
     "SPORT": ("Спорт", r"спортивн\w+ (турнир|мероприяти|соревнован)|футбол|баскетбол|марафон по бегу"),
 }
+# Keep the full dictionary for existing profiles and clients.
+IT_TOPICS = frozenset("""
+    BACKEND FRONTEND AI_DATA SECURITY DEVOPS ML NLP CV ANALYTICS DATA_ENG DB WEB
+    MOBILE QA CLOUD NETWORKS EMBEDDED ROBOTICS GAMEDEV UX ALGORITHMS PYTHON JAVA JS CPP GO DOTNET
+""".split())
 TAGS = {code: name for code, (name, _) in VOCABULARY.items()}
 PATTERNS = {code: re.compile(pattern, re.I) for code, (_, pattern) in VOCABULARY.items()}
 

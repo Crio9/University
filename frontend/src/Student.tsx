@@ -8,6 +8,7 @@ import { Header } from "./Header";
 
 const telegram = (username: string): Source => ({ platform: "telegram", username });
 const offeredTypes = (Object.keys(types) as OpportunityType[]).filter(type => type !== "learning");
+const offeredLevels: JobLevel[] = ["junior", "unknown"];
 const emptyProfileStatus = "Выбери курс и хотя бы один интерес, чтобы получить персональную подборку.";
 type View = "loading" | "sources" | "profile" | "daily";
 type SourceRow = { username: string; id: number };
@@ -104,9 +105,9 @@ function ProfileForm({ profile, tags, busy, onSave }: {
   const [goal, setGoal] = useState(profile.goal || "");
   const [experience, setExperience] = useState(profile.experience || "");
   const [course, setCourse] = useState(profile.course);
-  const [interests, setInterests] = useState(profile.interest_ids || []);
+  const [interests, setInterests] = useState(() => profile.interest_ids.filter(id => tags.some(tag => tag.id === id)));
   const [kinds, setKinds] = useState<OpportunityType[]>(profile.preferred_types.filter(t => t !== "learning"));
-  const [levels, setLevels] = useState(profile.preferred_job_levels || []);
+  const [levels, setLevels] = useState(() => (profile.preferred_job_levels || []).filter(level => offeredLevels.includes(level)));
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [manual, setManual] = useState(false);
@@ -190,7 +191,7 @@ function ProfileForm({ profile, tags, busy, onSave }: {
       </>}
       {step === 6 && <div className="chips">
         <button className="pick" aria-pressed={!levels.length} onClick={() => setLevels([])}>Любой уровень</button>
-        {(Object.keys(jobLevels) as JobLevel[]).map(level =>
+        {offeredLevels.map(level =>
           <button key={level} className="pick" aria-pressed={levels.includes(level)} onClick={() => setLevels(toggle(levels, level))}>{jobLevels[level]}</button>)}
       </div>}
       <div className="step-nav">
@@ -241,11 +242,12 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
   useEffect(() => {
     const controller = new AbortController();
     const options = { signal: controller.signal };
-    Promise.all([api<Tag[]>("/tags", options), api<Daily>("/student/daily", options)])
+    Promise.all([api<Tag[]>("/tags?it_only=true", options), api<Daily>("/student/daily", options)])
       .then(([availableTags, state]) => {
         setTags(availableTags);
+        const hasInterest = availableTags.some(tag => initialProfile.interest_ids.includes(tag.id));
         setDaily(state);
-        setView(state.status === "new" ? "sources" : state.profile_complete ? "daily" : "profile");
+        setView(state.status === "new" ? "sources" : state.profile_complete && hasInterest ? "daily" : "profile");
       })
       .catch(problem => { if (!controller.signal.aborted) setError(message(problem)); });
     return () => controller.abort();
@@ -271,7 +273,7 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
     void run(async () => {
       const retry = daily?.status === "interrupted" || daily?.report.some(row => row.status === "error");
       await api("/student/daily", { method: "POST", body: { ...body, retry } });
-      if (!profile.profile_complete) {
+      if (!profile.profile_complete || !tags.some(tag => profile.interest_ids.includes(tag.id))) {
         setView("profile");
         return;
       }

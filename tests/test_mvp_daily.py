@@ -57,9 +57,9 @@ async def test_live_telegram_uses_model_and_keeps_only_verified_links(student, m
     async def telegram(source):
         assert source.username == "company"
         return [
-            TelegramMessage(source.username, 1, "Backend role", datetime.now(timezone.utc), (real_url,)),
-            TelegramMessage(source.username, 2, "Backend role with no valid model output"),
-            TelegramMessage(source.username, 3, "Backend chat"),
+            TelegramMessage(source.username, 1, "Открыта вакансия Backend разработчика для студентов вузов", datetime.now(timezone.utc), (real_url,)),
+            TelegramMessage(source.username, 2, "Открыта вакансия Backend разработчика для студентов вузов with no valid model output"),
+            TelegramMessage(source.username, 3, "Регистрация на Backend митап для студентов вузов"),
         ]
 
     batches = []
@@ -88,7 +88,7 @@ async def test_live_telegram_uses_model_and_keeps_only_verified_links(student, m
     assert card["title"] == "Инженер FastAPI"
     assert card["source_url"] == "https://t.me/company/1"
     assert card["action_url"] is None
-    assert batches[1] == ["Backend role with no valid model output"]
+    assert batches[1] == ["Открыта вакансия Backend разработчика для студентов вузов with no valid model output"]
     assert len(batches) == 2
     assert not any(report["status"] == "error" for report in day["report"])
     assert "status=card" in caplog.text and "https://t.me/company/" not in caplog.text
@@ -117,7 +117,7 @@ async def test_unavailable_model_never_creates_live_cards(student, monkeypatch):
     monkeypatch.setattr(settings, "NVIDIA_API_KEY", "test-token")
 
     async def telegram(source):
-        return [TelegramMessage(source.username, 1, "Backend developer: open call")]
+        return [TelegramMessage(source.username, 1, "Открыта вакансия Backend разработчика для студентов вузов")]
 
     async def unavailable(*args):
         raise TimeoutError
@@ -131,7 +131,7 @@ async def test_unavailable_model_never_creates_live_cards(student, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("demo,token", [(False, "prepared-catalog"), (True, "ai-old")])
+@pytest.mark.parametrize("demo,token", [(False, "prepared-catalog"), (True, "ai-old"), (False, "ai-old")])
 async def test_legacy_results_are_ignored_and_replaced(student, monkeypatch, demo, token):
     from app.models.daily_shortlist import DailyShortlist
     from app.models.user import User
@@ -167,7 +167,7 @@ async def test_desktop_upload_is_rejected(student):
 async def test_120_posts_retry_only_results_lost_from_first_pass(monkeypatch, caplog):
     from app.services.student_classifier import classify_posts
 
-    posts = [TelegramMessage("company", index, f"Python {index}") for index in range(120)]
+    posts = [TelegramMessage("company", index, f"Регистрация на лекцию Python для студентов вузов {index}") for index in range(120)]
     retried = []
 
     async def partial_model(self, prompt, data):
@@ -233,13 +233,13 @@ async def test_follow_public_group_to_daily_card(student, monkeypatch):
         chats=[group, private], users=[])
     async def messages(chat, limit):
         assert chat == group
-        yield types.Message(id=14, peer_id=types.PeerChannel(7), date=now, message="Backend internship")
+        yield types.Message(id=14, peer_id=types.PeerChannel(7), date=now, message="Приглашаем студентов вузов на Backend internship")
     tg.iter_messages = messages
     monkeypatch.setattr(telegram_reader, "TelegramClient", lambda *args, **kwargs: tg)
     monkeypatch.setattr(telegram_reader, "StringSession", lambda s: s)
 
     async def model(self, prompt, data):
-        assert [p["text"] for p in data["posts"]] == ["Backend internship"]
+        assert [p["text"] for p in data["posts"]] == ["Приглашаем студентов вузов на Backend internship"]
         return {"items": [{"index": 0, "card": {
             "type": "internship", "title": "Стажировка Backend", "topics": ["BACKEND"]}}]}
     monkeypatch.setattr(NVIDIAAIProvider, "complete_json", model)
@@ -288,6 +288,7 @@ async def test_five_accounts_share_public_work_but_keep_their_own_filters(studen
         headers.append({"Authorization": "Bearer " + token})
     tags = (await client.get("/api/v1/tags")).json()
     kinds = ["event", "grant", "hackathon", "internship", "junior_job"]
+    labels = ["митап", "грант", "хакатон", "стажировка", "вакансия разработчика"]
     for auth, kind in zip(headers, kinds):
         result = await client.put("/api/v1/profile/student", headers=auth,
                                   json={"course": 4, "interest_ids": [tags[0]["id"]], "preferred_types": [kind]})
@@ -296,12 +297,12 @@ async def test_five_accounts_share_public_work_but_keep_their_own_filters(studen
     async def telegram(source):
         reads.append(source.username)
         await asyncio.sleep(.05)
-        return [TelegramMessage(source.username, i+1, f"Backend {i}") for i in range(60)]
+        return [TelegramMessage(source.username, i+1, f"Приглашаем студентов вузов. {labels[i % 5]} Backend {i}") for i in range(60)]
     async def model(self, prompt, data):
         calls.append(len(data["posts"]))
         await asyncio.sleep(.005)
         return {"items": [{"index": p["index"], "card": {
-            "type": kinds[p["index"] % 5], "title": p["text"], "topics": ["BACKEND"]}}
+            "type": kinds[int(p["text"].split()[-1]) % 5], "title": p["text"], "topics": ["BACKEND"]}}
             for p in data["posts"]]}
     monkeypatch.setattr(shortlist_collection, "read_student_source", telegram)
     monkeypatch.setattr(NVIDIAAIProvider, "complete_json", model)

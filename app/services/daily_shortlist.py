@@ -13,12 +13,14 @@ from app.models.user import User
 from app.services.profiles import opportunity_profile_complete, student_preferences
 from app.services.student_opportunities import CANDIDATES, pick_students_cards
 
+# Older cards lack audience evidence. Keep their sources but require a new run.
+RUN_PREFIX = "ai-it1-"
 MOSCOW = ZoneInfo("Europe/Moscow")
 
 
 def is_personal(run):
     # Older releases also stored shared and sample results in this table.
-    return not run.demo and run.run_token.startswith("ai-")
+    return not run.demo and run.run_token.startswith(RUN_PREFIX)
 
 
 def collection_waiting(run, now):
@@ -59,7 +61,7 @@ async def start_shortlist(db, user_id, body):
     if run.attempts >= settings.STUDENT_DAILY_COLLECTION_LIMIT:
         raise HTTPException(429, "Лимит сборов на сегодня исчерпан. Новый лимит в 00:00 по Москве.")
     run.attempts += 1
-    token = "ai-" + uuid4().hex[:29]
+    token = RUN_PREFIX + uuid4().hex[:32 - len(RUN_PREFIX)]
     run.run_token = token
     run.started_at = now
     run.sources = sources
@@ -79,7 +81,7 @@ async def read_shortlist(db, user_id):
         DailyShortlist.demo.is_(False),
         DailyShortlist.run_token.like("ai-%"),
     ).order_by(DailyShortlist.day.desc()).limit(1))
-    run = saved if saved and saved.day == day else None
+    run = saved if saved and is_personal(saved) and saved.day == day else None
     profile, topics = await student_preferences(db, user_id)
     complete = profile is not None and opportunity_profile_complete(profile.course, topics)
     sources = [source for source in saved.sources if source.get("platform") == "telegram"] if saved else []
