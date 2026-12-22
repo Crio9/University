@@ -96,7 +96,7 @@ function SourcesForm({ saved, aiAvailable, first, canRefresh, busy, onStart }: {
         }}>+ Добавить источник</button>}
       </div>
       {error && <p className="alert" role="alert">{error}</p>}
-      <small>Сохраним твой выбор и проверим до 60 сообщений в каждом источнике. Отобранные тексты передадим NVIDIA для анализа.</small>
+      <small>Проверим до 60 последних сообщений в каждом источнике.</small>
       {canRefresh && <label className="refresh-option">
         <input type="checkbox" checked={refresh} disabled={busy} onChange={event => setRefresh(event.target.checked)} />
         Проверить те же источники заново. Это использует одну попытку на сегодня.
@@ -181,7 +181,7 @@ function ProfileForm({ profile, tags, busy, onSave }: {
           value={step === 1 ? goal : experience} placeholder="Ответ в свободной форме"
           onChange={event => (step === 1 ? setGoal : setExperience)(event.target.value)} />
         <small>{step === 1 ? "Например, выложить свой сайт или обучить первую модель." : "Можно ответить «Пока ничего, хочу попробовать»."}</small>
-        <small>Можно пропустить. Ответы сохранятся в профиле и будут переданы NVIDIA для подсказок. Не указывай личные данные.</small>
+        <small>Можно пропустить. Не указывай личные данные.</small>
       </>}
       {step === 3 && <div className="chips">{[1,2,3,4,5,6].map(year =>
         <button key={year} className="pick" aria-pressed={course === year} onClick={() => setCourse(year)}>{year} курс</button>)}</div>}
