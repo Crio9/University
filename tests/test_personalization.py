@@ -221,3 +221,44 @@ def test_recommender_internship_with_explicit_degree_and_application():
     assert set(result.card.topics) == {"ML", "AI_DATA"}
     mixed = "Студенты вузов и ссузов, зарегистрируйтесь на хакатон ML"
     assert candidate_from_model(TelegramMessage("public", 2, mixed, NOW), card, NOW)[1] == "wrong_audience"
+
+
+@pytest.mark.asyncio
+async def test_expired_invitation_skipped_before_provider(monkeypatch):
+    async def unexpected(*args):
+        pytest.fail("Expired invitation sent for classification")
+
+    monkeypatch.setattr(NVIDIAAIProvider, "complete_json", unexpected)
+    post = TelegramMessage("public", 8, "Приглашаем студентов вузов на хакатон Python", NOW - timedelta(days=16))
+    stats = {}
+    assert await classify_posts([post], "expired", stats) == ([], 0)
+    assert stats["outcomes"] == {"expired": 1}
+
+
+@pytest.mark.asyncio
+async def test_slow_reader_uses_public_preview_but_respects_restrictions(monkeypatch):
+    from app.services import student_sources, telegram_reader
+
+    source = student_sources.StudentSource(platform="telegram", username="public")
+    monkeypatch.setattr(settings, "TELEGRAM_SESSION", "test")
+    attempts = []
+
+    async def timeout(*args):
+        raise TimeoutError
+
+    async def denied(*args):
+        raise telegram_reader.ReaderError("Пауза")
+
+    async def preview(channel, **options):
+        attempts.append(channel)
+        assert options["time_budget"] <= 10
+        return [TelegramMessage(channel, 1, "Python"), TelegramMessage(channel, 2, "ML")]
+
+    monkeypatch.setattr(telegram_reader, "history", timeout)
+    monkeypatch.setattr(student_sources, "fetch_channel_messages", preview)
+    posts = await student_sources.read_student_source(source)
+    assert [p.message_id for p in posts] == [2, 1]
+    monkeypatch.setattr(telegram_reader, "history", denied)
+    with pytest.raises(student_sources.SourceUnavailable):
+        await student_sources.read_student_source(source)
+    assert attempts == ["public"]

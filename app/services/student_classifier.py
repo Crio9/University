@@ -78,6 +78,11 @@ def verified_url(value: str | None):
         return None
 
 
+def application_window(text, published):
+    deadline = checks.deadline(text, published)
+    return deadline, deadline or published + timedelta(days=14)
+
+
 def candidate_from_model(post, card: ModelCard, now: datetime):
     text = checks.cleaned(post.text)
     if reason := checks.rejection(text):
@@ -87,6 +92,7 @@ def candidate_from_model(post, card: ModelCard, now: datetime):
     if not topics:
         return None, "no_topic_evidence"
     published = post.published_at or now
+    deadline, expires_at = application_window(text, published)
     kind = checks.explicit_kind(text)
     description = f"{card.title} {card.summary} {card.conditions}"
     if (kind != card.type or checks.UNRELATED.search(description) or checks.SCHOOL.search(description)
@@ -95,7 +101,7 @@ def candidate_from_model(post, card: ModelCard, now: datetime):
     card = card.model_copy(update={
         "type": kind, "courses": checks.courses(text),
         "job_levels": checks.levels(text) if kind == "junior_job" else [],
-        "deadline": checks.deadline(text, published), "event_end": None,
+        "deadline": deadline, "event_end": None,
         "title": checks.cleaned(card.title), "summary": checks.cleaned(card.summary),
         "conditions": checks.cleaned(card.conditions),
         "city": card.city if card.city and card.city.casefold() in text.casefold() else None,
@@ -113,8 +119,6 @@ def candidate_from_model(post, card: ModelCard, now: datetime):
     source = verified_url(post.source_url)
     if not source and not action:
         return None, "no_verified_link"
-    dates = [value for value in (card.deadline, card.event_end) if value is not None]
-    expires_at = min(dates, default=published + timedelta(days=14))
     if expires_at < now:
         return None, "expired"
     display = ReviewedOpportunity(
@@ -187,10 +191,14 @@ async def classify_posts(posts, run_id, diagnostics=None):
         known = {key: cache[key][1:] for key in keys if key in cache and cache[key][0] > now}
         fresh = []
         hits = 0
+        checked_at = datetime.now(timezone.utc)
         for key, post in zip(keys, posts):
-            if key in known:
+            text = checks.cleaned(post.text)
+            if application_window(text, post.published_at or checked_at)[1] < checked_at:
+                known[key] = ("expired", None)
+            elif key in known:
                 hits += 1
-            elif reason := checks.rejection(checks.cleaned(post.text)):
+            elif reason := checks.rejection(text):
                 known[key] = (reason, None)
             else:
                 fresh.append(post)

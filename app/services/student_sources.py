@@ -1,5 +1,6 @@
 """Read recent text publications from supported public student sources."""
 
+import asyncio
 import re
 from typing import Literal
 from urllib.parse import urlsplit
@@ -43,13 +44,18 @@ async def read_student_source(source: StudentSource):
     from app.core.config import settings
     from app.services import telegram_reader
 
+    preview_budget = 30
     if settings.TELEGRAM_SESSION:
         try:
-            return await telegram_reader.history(settings, source.username, POST_LIMIT)
+            async with asyncio.timeout(10):
+                return await telegram_reader.history(settings, source.username, POST_LIMIT)
+        except TimeoutError:
+            # Leave time for the public preview. Never bypass explicit reader restrictions.
+            preview_budget = 8
         except telegram_reader.ReaderError as exc:
             raise SourceUnavailable(str(exc)) from exc
     try:
-        posts = await fetch_channel_messages(source.username, limit=POST_LIMIT, page_limit=4, time_budget=30)
+        posts = await fetch_channel_messages(source.username, limit=POST_LIMIT, page_limit=4, time_budget=preview_budget)
         return list(reversed(posts))
     except TelegramFetchError as exc:
         raise SourceUnavailable(

@@ -55,7 +55,7 @@ async def collect_daily(user_id, day, token, body):
         reports.append({
             "source": None,
             "status": "error",
-            "fatal": missing == len(posts),
+            "fatal": not cards and not stats["outcomes"].get("no_card"),
             "reason": f"NVIDIA не разобрала {missing} из {len(posts)} публикаций ({', '.join(reasons)}). Повтори сбор.",
         })
     # The token guards against a previous job overwriting a newer request.
