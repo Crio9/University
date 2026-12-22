@@ -1,7 +1,7 @@
 import { TelegramSearch } from "./TelegramSearch";
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { api, message, jobLevels, platforms, topics, types } from "./api";
+import { api, message, jobLevels, topics, types } from "./api";
 import type { Collection, Daily, JobLevel, OpportunityType, Profile, Source, Tag } from "./api";
 import { OpportunityCard } from "./OpportunityCard";
 import { Header } from "./Header";
@@ -13,12 +13,16 @@ const emptyProfileStatus = "Выбери курс и хотя бы один ин
 type View = "loading" | "sources" | "profile" | "daily";
 type SourceRow = { username: string; id: number };
 
+function hasSelectedTopic(profile: Profile, tags: Tag[]) {
+  return tags.some(tag => profile.interest_ids.includes(tag.id));
+}
+
 function Setup({ step, children }: { step: "sources" | "profile"; children: ReactNode }) {
   return <div className="setup-grid">
     <aside className="setup-aside">
       <p className="eyebrow">ДГТУ · Ростов-на-Дону</p>
-      <h1>Твой следующий шаг</h1>
-      <p className="muted">Из выбранных источников сервис соберёт до трёх возможностей по твоему профилю.</p>
+      <h1>Твоя IT-подборка</h1>
+      <p className="muted">До трёх предложений для студентов вузов с объяснением, почему они тебе подходят.</p>
       <ol className="guide">
         <li aria-current={step === "sources" ? "step" : undefined}>Выбери источники</li>
         <li aria-current={step === "profile" ? "step" : undefined}>Укажи курс и интересы</li>
@@ -29,13 +33,14 @@ function Setup({ step, children }: { step: "sources" | "profile"; children: Reac
   </div>;
 }
 
-function SourcesForm({ saved, aiAvailable, busy, onStart }: {
-  saved: Source[]; aiAvailable: boolean;
+function SourcesForm({ saved, aiAvailable, first, canRefresh, busy, onStart }: {
+  saved: Source[]; aiAvailable: boolean; first: boolean; canRefresh: boolean;
   busy: boolean; onStart: (value: Collection) => void;
 }) {
   const [rows, setRows] = useState<SourceRow[]>(() => (
     saved.length ? saved.map(({ username }, id) => ({ id, username })) : [{ id: 0, username: "" }]
   ));
+  const [refresh, setRefresh] = useState(false);
   const submitting = busy;
   const [nextId, setNextId] = useState(rows.length);
   const [error, setError] = useState("");
@@ -61,17 +66,17 @@ function SourcesForm({ saved, aiAvailable, busy, onStart }: {
     setError("");
     const sources = rows.map(row => telegram(row.username.trim())).filter(source => source.username);
     if (!sources.length) return setError("Выбери хотя бы один источник.");
-    onStart({ sources });
+    onStart({ sources, retry: refresh });
   }
 
   return <Setup step="sources">
-    <h2>Где искать?</h2>
-    <p className="muted">Выбери до трёх публичных каналов или групп Telegram. Пока ты заполняешь анкету, мы проверим свежие публикации.</p>
+    <h2>Где искать возможности?</h2>
+    <p className="muted">Выбери до трёх публичных каналов или групп Telegram.{" "}{first ? "Пока ты заполняешь анкету, мы проверим свежие публикации." : "По твоим интересам найдём подходящие предложения."}</p>
     <form className="stack source-form" onSubmit={submit}>
       <div className="stack source-custom">
         <TelegramSearch selected={selected} full={!empty && rows.length >= 3} disabled={submitting} follow={follow} />
-        <strong>Мои источники</strong>
-        <small>Нажми Follow или вставь ссылку вручную. До трёх источников по 60 сообщений. MyUni сохранит выбор и отправит отобранные тексты в NVIDIA.</small>
+        <strong className="source-count">Мои источники <span>{new Set(selected.filter(Boolean)).size} из 3</span></strong>
+        <small>Добавь канал из поиска или вставь ссылку ниже. Подписываться в Telegram не нужно.</small>
         {rows.map(({ id, username }, index) => <div className="source-entry" key={id}>
           <div className="source-row">
             <label>Ссылка или @username {rows.length > 1 && index + 1}
@@ -91,8 +96,13 @@ function SourcesForm({ saved, aiAvailable, busy, onStart }: {
         }}>+ Добавить источник</button>}
       </div>
       {error && <p className="alert" role="alert">{error}</p>}
-      {!aiAvailable && <p className="muted">Сбор подборок временно недоступен. Не настроен сервис ИИ.</p>}
-      <button className="button primary wide" disabled={submitting || !aiAvailable}>{submitting ? "Загрузка…" : "Собрать подборку"} <span aria-hidden="true">→</span></button>
+      <small>Сохраним твой выбор и проверим до 60 сообщений в каждом источнике. Отобранные тексты передадим NVIDIA для анализа.</small>
+      {canRefresh && <label className="refresh-option">
+        <input type="checkbox" checked={refresh} disabled={busy} onChange={event => setRefresh(event.target.checked)} />
+        Проверить те же источники заново. Это использует одну попытку на сегодня.
+      </label>}
+      {!aiAvailable && <p className="muted">Сейчас запустить поиск не получится. Попробуй немного позже.</p>}
+      <button className="button primary wide" disabled={submitting || !aiAvailable}>{submitting ? "Начинаем поиск…" : first ? "Начать поиск и перейти к анкете" : "Собрать подборку"} <span aria-hidden="true">→</span></button>
     </form>
   </Setup>;
 }
@@ -164,13 +174,13 @@ function ProfileForm({ profile, tags, busy, onSave }: {
     <section className="wizard stack">
       <div className="step-track" aria-hidden="true">{questions.slice(0, total).map((question, i) =>
         <i key={question} className={i < step ? "done" : ""} />)}</div>
-      <small>Шаг {step} из {total}</small>
+      <small>Вопрос {step} из {total}</small>
       <h2 aria-live="polite">{questions[step - 1]}</h2>
       {step <= 2 && <>
         <textarea key={step} rows={4} maxLength={500} aria-label={questions[step - 1]}
           value={step === 1 ? goal : experience} placeholder="Ответ в свободной форме"
           onChange={event => (step === 1 ? setGoal : setExperience)(event.target.value)} />
-        <small>{step === 1 ? "Например, провести первое интервью или выложить свой сайт." : "Можно ответить «Пока ничего, хочу попробовать»."}</small>
+        <small>{step === 1 ? "Например, выложить свой сайт или обучить первую модель." : "Можно ответить «Пока ничего, хочу попробовать»."}</small>
         <small>Можно пропустить. Ответы сохранятся в профиле и будут переданы NVIDIA для подсказок. Не указывай личные данные.</small>
       </>}
       {step === 3 && <div className="chips">{[1,2,3,4,5,6].map(year =>
@@ -190,44 +200,58 @@ function ProfileForm({ profile, tags, busy, onSave }: {
           <button key={type} className="pick" aria-pressed={kinds.includes(type)} onClick={() => setKinds(toggle(kinds, type))}>{types[type]}</button>)}</div>
       </>}
       {step === 6 && <div className="chips">
-        <button className="pick" aria-pressed={!levels.length} onClick={() => setLevels([])}>Любой уровень</button>
+        <button className="pick" aria-pressed={!levels.length} onClick={() => setLevels([])}>Все доступные</button>
         {offeredLevels.map(level =>
           <button key={level} className="pick" aria-pressed={levels.includes(level)} onClick={() => setLevels(toggle(levels, level))}>{jobLevels[level]}</button>)}
       </div>}
       <div className="step-nav">
         {step > 1 && <button className="button" disabled={busy} onClick={() => setStep(step - 1)}>Назад</button>}
         <button className="button primary" disabled={busy || (step === 3 && !course) || (step === 4 && !interests.length)}
-          onClick={next}>{busy ? "Сохраняем…" : step === total ? "Сохранить интересы" : "Далее →"}</button>
+          onClick={next}>{busy ? "Сохраняем…" : step === total ? "Показать подборку" : "Далее →"}</button>
       </div>
     </section>
   </Setup>;
 }
 
-function Picks({ daily, onSources }: { daily: Daily; onSources: () => void }) {
-  const subtitle = {
-    new: "Выбери источники, чтобы собрать подборку.",
-    collecting: "Читаем Telegram и передаём публикации в NVIDIA…",
-    interrupted: "Сбор прервался. Запусти его снова.",
-    error: "Подборку не удалось собрать.",
-    profile_needed: emptyProfileStatus,
-    ready: daily.items.length ? "" : "Совпадений нет. Можно изменить интересы или источники.",
+function Picks({ daily, onSources, onProfile }: {
+  daily: Daily; onSources: () => void; onProfile: () => void;
+}) {
+  const waiting = daily.status === "collecting";
+  const empty = daily.status === "ready" && !daily.items.length;
+  const partial = daily.status === "ready" && daily.report.some(row => row.status === "error");
+  const unavailable = daily.report.flatMap(row =>
+    row.status === "error" && row.source ? ["@" + row.source.username] : []);
+  const [title, detail] = {
+    new: ["Начни с источников", "Добавь каналы, в которых искать предложения."],
+    collecting: ["Ищем совпадения", "Проверяем условия участия и сверяем их с твоими интересами. Результаты появятся здесь автоматически."],
+    interrupted: ["Поиск прервался", "Мы сохранили твои источники. Запусти поиск ещё раз."],
+    error: ["Не удалось собрать подборку", "Проверь ссылки на каналы или повтори поиск чуть позже."],
+    profile_needed: ["Расскажи о себе", emptyProfileStatus],
+    ready: empty
+      ? ["Пока нет совпадений", "Попробуй добавить канал с IT-стажировками для студентов или расширить список интересов."]
+      : ["Подходит тебе", "Открой объявление, чтобы уточнить детали и подать заявку."],
   }[daily.status];
 
   return <>
-    <section className="picks-intro">
-      <p className="eyebrow">Твоя подборка</p>
-      <h1>Вот что тебе подходит</h1>
-      {subtitle && <p className="muted" role="status">{subtitle}</p>}
-      {daily.report.map((row, i) => row.status === "ok" && row.cards !== undefined &&
-        <p className="muted" key={i}>Публикаций: {row.received} · Из кэша: {row.cached} · Отсеяно до ИИ: {row.outcomes?.filtered || 0} · Без предложения: {row.outcomes?.no_card || 0} · Без подтверждения темы: {row.outcomes?.no_topic_evidence || 0} · Истекли: {row.outcomes?.expired || 0} · Без ссылки: {row.outcomes?.no_verified_link || 0} · Ошибок: {row.missing} · До фильтров: {row.cards} · Показано: {daily.items.length}</p>)}
-      {daily.report.filter(row => row.status === "error").map((row, index) => <p className="alert" key={index}>
-        {row.source && <strong>{row.source.title || `${platforms[row.source.platform] || "Источник"} · ${row.source.username}`} — </strong>}
-        {row.reason}
-      </p>)}
+    <section className="picks-intro" role="status">
+      <p className="eyebrow">Моя подборка · {new Date(daily.day).toLocaleDateString("ru-RU", {
+        day: "numeric", month: "long", timeZone: "Europe/Moscow",
+      })}</p>
+      <h1>{title}</h1>
+      <p className="muted">{detail}</p>
+      {waiting && <div className="search-track" aria-hidden="true" />}
+      {unavailable.length > 0 && <p className="source-warnings">Не удалось прочитать {unavailable.join(", ")}.</p>}
+      {partial && !unavailable.length && <p className="source-warnings">Часть публикаций пока недоступна. Можно повторить поиск позже.</p>}
     </section>
-    <div className="picks-grid">{daily.items.map(item => <OpportunityCard key={item.id} item={item} />)}</div>
-    {(["error", "interrupted"].includes(daily.status) || daily.report.some(row => row.status === "error")) &&
-      <button className="button" onClick={onSources}>Изменить источники или повторить сбор</button>}
+    {daily.items.length > 0 && <div className="picks-grid">
+      {daily.items.map(item => <OpportunityCard key={item.id} item={item} />)}
+    </div>}
+    {!waiting && (partial || !daily.items.length) && <div className="inline-buttons">
+      {daily.status !== "profile_needed" && <button className="button primary" onClick={onSources}>
+        {empty || daily.status === "new" ? "Выбрать источники" : "Проверить источники и повторить"}
+      </button>}
+      {(empty || daily.status === "profile_needed") && <button className="button" onClick={onProfile}>Изменить интересы</button>}
+    </div>}
   </>;
 }
 
@@ -245,7 +269,7 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
     Promise.all([api<Tag[]>("/tags?it_only=true", options), api<Daily>("/student/daily", options)])
       .then(([availableTags, state]) => {
         setTags(availableTags);
-        const hasInterest = availableTags.some(tag => initialProfile.interest_ids.includes(tag.id));
+        const hasInterest = hasSelectedTopic(initialProfile, availableTags);
         setDaily(state);
         setView(state.status === "new" ? "sources" : state.profile_complete && hasInterest ? "daily" : "profile");
       })
@@ -256,10 +280,19 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
   useEffect(() => {
     if (view !== "daily" || busy || daily?.status !== "collecting") return;
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      api<Daily>("/student/daily", { signal: controller.signal }).then(setDaily)
-        .catch(problem => { if (!controller.signal.aborted) setError(message(problem)); });
-    }, 2000);
+    let timer = window.setTimeout(refresh, 2000);
+    async function refresh() {
+      try {
+        const state = await api<Daily>("/student/daily", { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setDaily(state);
+        setError("");
+      } catch {
+        if (controller.signal.aborted) return;
+        setError("Связь прервалась. Через несколько секунд проверим подборку снова.");
+        timer = window.setTimeout(refresh, 5000);
+      }
+    }
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [daily, view, busy]);
 
@@ -271,9 +304,9 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
 
   function start(body: Collection) {
     void run(async () => {
-      const retry = daily?.status === "interrupted" || daily?.report.some(row => row.status === "error");
+      const retry = body.retry || daily?.status === "interrupted" || daily?.report.some(row => row.status === "error");
       await api("/student/daily", { method: "POST", body: { ...body, retry } });
-      if (!profile.profile_complete || !tags.some(tag => profile.interest_ids.includes(tag.id))) {
+      if (!profile.profile_complete || !hasSelectedTopic(profile, tags)) {
         setView("profile");
         return;
       }
@@ -297,13 +330,20 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
     setView(view);
   }
 
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [view]);
+
   return <>
     <Header><nav aria-label="Разделы" className="topnav">
-      {profile.profile_complete && <>
-      <button className="text-button" disabled={busy || !daily} onClick={() => show("profile")}>Интересы</button>
-      <button className="text-button" disabled={busy || !profile.profile_complete} onClick={() => show("sources")}>Источники</button>
-      {daily && daily.status !== "new" && <button className="text-button" disabled={busy || !profile.profile_complete}
-        onClick={() => void run(async () => { setDaily(await api<Daily>("/student/daily")); setView("daily"); })}>Подборка</button>}
+      {profile.profile_complete && daily && <>
+        {daily.status !== "new" && <button className="text-button" disabled={busy}
+          aria-current={view === "daily" ? "page" : undefined}
+          onClick={() => void run(async () => { setDaily(await api<Daily>("/student/daily")); setView("daily"); })}>Подборка</button>}
+        <button className="text-button" disabled={busy} aria-current={view === "sources" ? "page" : undefined}
+          onClick={() => show("sources")}>Источники</button>
+        <button className="text-button" disabled={busy} aria-current={view === "profile" ? "page" : undefined}
+          onClick={() => show("profile")}>Интересы</button>
       </>}
       <button className="text-button" onClick={onLogout}>Выйти</button>
     </nav></Header>
@@ -313,8 +353,9 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
       {view === "loading" && error && <button className="button" onClick={() => window.location.reload()}>Повторить загрузку</button>}
       {view === "profile" && <ProfileForm profile={profile} tags={tags} busy={busy} onSave={save} />}
       {view === "sources" && daily && <SourcesForm saved={daily.sources}
+        first={!profile.profile_complete} canRefresh={daily.status === "ready" && !daily.report.some(row => row.status === "error")}
         aiAvailable={daily.ai_available} busy={busy} onStart={start} />}
-      {view === "daily" && daily && <Picks daily={daily} onSources={() => show("sources")} />}
+      {view === "daily" && daily && <Picks daily={daily} onProfile={() => show("profile")} onSources={() => show("sources")} />}
     </main>
   </>;
 }

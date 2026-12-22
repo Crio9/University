@@ -29,7 +29,7 @@ export function OpportunityCard({ item }: { item: Opportunity }) {
   const detailedConditions = shortConditions ? "" : item.conditions;
   const hasDetails = Boolean(detailedConditions || item.contact || item.faculties.length || item.programs.length);
 
-  return <article className="opportunity" data-opportunity={item.id}>
+  return <article className="opportunity" data-opportunity={item.id} data-kind={item.type}>
     <div className="opportunity-content">
       <div className="card-tags">
         <span className="card-type">{type}</span>
@@ -40,8 +40,8 @@ export function OpportunityCard({ item }: { item: Opportunity }) {
       {item.summary && <p className="description">{item.summary}</p>}
       {(interests.length > 0 || preferred) && <div className="why">
         <h3>Почему тебе подходит</h3>
-        <p>{interests.length > 0 && <>Совпадает с твоими интересами <strong>{interests.join(", ")}</strong>.</>}
-          {preferred && <>{interests.length > 0 && " "}Этот тип есть в твоих предпочтениях.</>}</p>
+        <p>{interests.length > 0 && <>Твои темы — <strong>{interests.join(", ")}</strong>.</>}
+          {preferred && <>{interests.length > 0 && " "}Ты выбрал этот формат возможности.</>}</p>
         {item.match_reasons.filter(reason => reason.startsWith("В программе") || reason.startsWith("Условия")).map(reason => <p key={reason}>{reason}.</p>)}
       </div>}
       <div className="card-facts">

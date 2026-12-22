@@ -155,6 +155,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   });
   const result = await response.json().catch(() => null);
   if (response.ok) return result;
+  if (response.status >= 500) throw new Error("Сервис временно недоступен. Попробуй ещё раз чуть позже.");
   if (response.status === 401 && !path.startsWith("/auth") && token === sessionStorage.getItem(tokenKey)) {
     window.dispatchEvent(new Event(sessionExpired));
   }
@@ -163,12 +164,13 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   if (path === "/student/daily" && response.status === 422 && Array.isArray(result?.detail)) {
     const issues: { type?: string; msg?: string }[] = result.detail;
     const validation = issues.find(issue => issue?.type === "value_error" && typeof issue.msg === "string");
-    if (validation?.msg) throw new Error(validation.msg.replace(/^Value error, /, ""));
+    if (validation) throw new Error("Проверь адрес источника. Нужна публичная ссылка t.me или @username.");
   }
   throw new Error(typeof result?.detail === "string" ? result.detail : "Проверь введённые данные и попробуй снова.");
 }
 
 export function message(error: unknown): string {
+  if (error instanceof TypeError) return "Не удалось подключиться. Проверь интернет и попробуй снова.";
   return error instanceof Error ? error.message : "Не удалось выполнить запрос.";
 }
 

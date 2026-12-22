@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, message } from "./api";
+import { api } from "./api";
 
 type Result = { username: string; title: string; kind: string };
 
@@ -25,8 +25,8 @@ export function TelegramSearch({ selected, full, disabled, follow }: {
           setResults(found);
           setHint(found.length ? "" : "Ничего не найдено. Проверь публичную ссылку или @username.");
         }
-      } catch (error) {
-        if (!controller.signal.aborted) setHint(message(error));
+      } catch {
+        if (!controller.signal.aborted) setHint("Поиск недоступен. Добавь источник по ссылке или @username ниже.");
       }
     }, 650);
     return () => { clearTimeout(timer); controller.abort(); };
@@ -45,14 +45,14 @@ export function TelegramSearch({ selected, full, disabled, follow }: {
     </div>
     <small role="status">{hint || (results.length && !visible.length ? "Попробуй другой тип источника." :
       full ? "Выбрано три источника. Удали один, чтобы добавить новый." :
-      results.length ? "По совпадению" : "Введи минимум три символа для поиска публичных каналов и групп.")}</small>
+      results.length ? "Результаты поиска" : "Введи минимум три символа для поиска публичных каналов и групп.")}</small>
     {visible.map(item => {
       const added = selected.includes(item.username);
       return <div key={item.username} className="tg-result">
         <span aria-hidden="true">{Array.from(item.title)[0]}</span>
         <div><strong>{item.title}</strong><small>{item.kind} · @{item.username}</small></div>
         <button type="button" disabled={disabled || added || full} onClick={() => follow(item.username)}>
-          {added ? "✓ Добавлен" : "Follow"}
+          {added ? "✓ Добавлен" : "Добавить"}
         </button>
       </div>;
     })}
