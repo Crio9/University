@@ -1,10 +1,11 @@
 services:
   - type: web
-    name: myuni-prepared-demo
+    name: myuni-defense-final
     runtime: docker
     plan: free
     region: frankfurt
-    branch: future-main
+    branch: myuni-defense-final
+    autoDeployTrigger: "off"
     dockerCommand: sh scripts/start-hosted.sh
     healthCheckPath: /ready
     envVars:
@@ -24,7 +25,13 @@ services:
         sync: false
       - key: JWT_SECRET
         generateValue: true
-      - key: DATABASE_URL
-        sync: false
-      - key: ALEMBIC_DATABASE_URL
-        sync: false
+      - key: RENDER_POSTGRES_URL
+        fromDatabase:
+          name: myuni-defense-db
+          property: connectionString
+
+databases:
+  - name: myuni-defense-db
+    plan: free
+    region: frankfurt
+    ipAllowList: []

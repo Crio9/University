@@ -6,6 +6,12 @@ MyUni ищет IT-возможности для студентов вузов. �
 
 [Путеводитель по коду, хранению и лимитам](docs/shortlist-guide.md)
 
+## Бесплатный стенд для защиты
+
+[Развернуть на Render](https://render.com/deploy?repo=https://github.com/Crio9/University/tree/myuni-defense-final). Конфигурация создаёт веб-сервис и PostgreSQL во Франкфурте. Проверь, что оба используют Free. В панели Render задай TELEGRAM_API_ID, TELEGRAM_API_HASH, TELEGRAM_SESSION и NVIDIA_API_KEY. Адрес внутренней базы и секрет JWT подставляются автоматически. Автодеплой отключён.
+
+[Бесплатная база действует 30 дней](https://render.com/docs/free). Сохрани нужные данные до истечения срока. После 15 минут простоя сайт засыпает. Перед показом открой сайт, проверь /ready и выполни [контрольный сбор](docs/defense-checks.md). Не запускай ту же Telegram-сессию параллельно на другом хосте.
+
 [Подготовка ZIP и запуск в Azure App Service](docs/azure.md)
 
 ## Локальный запуск
