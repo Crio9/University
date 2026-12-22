@@ -210,3 +210,14 @@ def test_model_cannot_invent_hackathon_or_unrelated_role():
     card.type = "event"
     card.title = "Вакансия сценариста"
     assert candidate_from_model(post, card, NOW)[1] == "inconsistent_card"
+
+
+def test_recommender_internship_with_explicit_degree_and_application():
+    text = ("Стажёр по рекомендательным системам. Обучать и внедрять модели. "
+            "Требования — обучение на 2–4 курсе бакалавриата. Откликнуться")
+    card = ModelCard(type="internship", title="Стажёр ML", topics=["ML"])
+    result, status = candidate_from_model(TelegramMessage("public", 1, text, NOW), card, NOW)
+    assert status == "card" and result.card.courses == [2, 3, 4]
+    assert set(result.card.topics) == {"ML", "AI_DATA"}
+    mixed = "Студенты вузов и ссузов, зарегистрируйтесь на хакатон ML"
+    assert candidate_from_model(TelegramMessage("public", 2, mixed, NOW), card, NOW)[1] == "wrong_audience"

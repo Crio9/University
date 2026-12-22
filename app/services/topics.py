@@ -8,7 +8,7 @@ VOCABULARY = {
     "SECURITY": ("Кибербезопасность", r"кибербез|информационн\w+ безопас|безопасност\w* (по|приложений|сетей)|\b(ctf|иб|appsec|infosec|soc|cybersecurity|pentest)\b|пентест|уязвимост"),
     "DEVOPS": ("DevOps", r"devops|девопс|kubernetes|docker|ci/cd|\bsre\b|terraform|k8s"),
     "RESEARCH": ("Научные исследования", r"научн\w+ исследован|лабораторн\w+ исследован|исследовани\w* (в области )?(ии\b|алгоритм|нейросет|программн|вычислит)|computer science|информатик"),
-    "ML": ("Машинное обучение", r"\b(ml|pytorch|tensorflow|catboost|mlops)\b|machine learning|машинн\w+ обуч|нейросет"),
+    "ML": ("Машинное обучение", r"\b(ml|pytorch|tensorflow|catboost|mlops)\b|machine learning|рекомендательн\w+ систем|(?:обучать|обучение|обучить)(?: и внедрять)? модел|машинн\w+ обуч|нейросет"),
     "NLP": ("LLM и NLP", r"\b(llm|nlp|gpt|rag|chatgpt)\b|языков\w+ модел|обработк\w+ естественн"),
     "CV": ("Компьютерное зрение", r"компьютерн\w+ зрени|computer vision|opencv|распознаван\w+ изображен"),
     "ANALYTICS": ("Аналитика данных", r"анал(?:из|итик)\w* данных|data analy|power bi|tableau|clickhouse"),
