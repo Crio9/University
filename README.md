@@ -6,6 +6,8 @@ MyUni ищет IT-возможности для студентов вузов. �
 
 [Путеводитель по коду, хранению и лимитам](docs/shortlist-guide.md)
 
+[Подготовка ZIP и запуск в Azure App Service](docs/azure.md)
+
 ## Локальный запуск
 
 ### Без Docker на Linux
