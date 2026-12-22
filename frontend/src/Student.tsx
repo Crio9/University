@@ -218,6 +218,14 @@ function Picks({ daily, onSources, onProfile }: {
 }) {
   const waiting = daily.status === "collecting";
   const empty = daily.status === "ready" && !daily.items.length;
+  const emptyDetail = {
+    sources: "В этих источниках не нашли открытых IT-предложений для студентов вузов. Попробуй добавить другой канал.",
+    expired: "Сроки участия уже прошли. Проверь новые публикации или добавь другой канал.",
+    course: "У найденных предложений есть ограничения по курсу. Попробуй добавить другой канал.",
+    topics: "Для твоего курса есть предложения по другим темам. Добавь интересы или выбери другой канал.",
+    types: "Есть совпадения по курсу и интересам, но другого вида. Расширь выбор в вопросе «Что хочешь найти?».",
+    levels: "Подходящие вакансии не прошли фильтр по уровню. Попробуй выбрать «Все доступные».",
+  }[daily.empty_reason ?? "sources"];
   const partial = daily.status === "ready" && daily.report.some(row => row.status === "error");
   const unavailable = daily.report.flatMap(row =>
     row.status === "error" && row.source ? ["@" + row.source.username] : []);
@@ -228,7 +236,7 @@ function Picks({ daily, onSources, onProfile }: {
     error: ["Не удалось собрать подборку", "Проверь ссылки на каналы или повтори поиск чуть позже."],
     profile_needed: ["Расскажи о себе", emptyProfileStatus],
     ready: empty
-      ? ["Пока нет совпадений", "Попробуй добавить канал с IT-стажировками для студентов или расширить список интересов."]
+      ? ["Пока нет совпадений", emptyDetail]
       : ["Подходит тебе", "Открой объявление, чтобы уточнить детали и подать заявку."],
   }[daily.status];
 

@@ -120,6 +120,7 @@ export interface Opportunity {
 export interface Daily {
   day: string;
   status: "new" | "collecting" | "interrupted" | "error" | "profile_needed" | "ready";
+  empty_reason?: "sources" | "expired" | "course" | "topics" | "types" | "levels";
   ai_available: boolean;
   classifier: "nvidia" | null;
   sources: Source[];

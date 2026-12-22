@@ -32,20 +32,27 @@ class StudentOpportunity:
 CANDIDATES = TypeAdapter(list[StudentOpportunity])
 
 
-def pick_students_cards(candidates, profile, topics, now):
+def pick_students_cards(candidates, profile, topics, now, *, excluded=None):
     ranked = []
     tasks = practical_tasks(profile.goal or "")
     levels = set(profile.preferred_job_levels or [])
     for candidate in candidates:
         card = candidate.card
         overlap = sorted(topics.intersection(card.topics))
-        if not overlap or candidate.expires_at < now:
-            continue
-        if card.courses and profile.course not in card.courses:
-            continue
-        if profile.preferred_types and card.type not in profile.preferred_types:
-            continue
-        if card.type == "junior_job" and levels and levels.isdisjoint(candidate.job_levels or ("unknown",)):
+        reason = None
+        if candidate.expires_at < now:
+            reason = "expired"
+        elif card.courses and profile.course not in card.courses:
+            reason = "course"
+        elif not overlap:
+            reason = "topics"
+        elif profile.preferred_types and card.type not in profile.preferred_types:
+            reason = "types"
+        elif card.type == "junior_job" and levels and levels.isdisjoint(candidate.job_levels or ("unknown",)):
+            reason = "levels"
+        if reason:
+            if excluded is not None:
+                excluded.add(reason)
             continue
 
         preferred = card.type in (profile.preferred_types or [])

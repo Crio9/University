@@ -262,3 +262,34 @@ async def test_slow_reader_uses_public_preview_but_respects_restrictions(monkeyp
     with pytest.raises(student_sources.SourceUnavailable):
         await student_sources.read_student_source(source)
     assert attempts == ["public"]
+
+
+@pytest.mark.parametrize("audience", [
+    "Ты учишься в техническом вузе",
+    "Для студентов ИТМО",
+    "Подойдёт неоконченное высшее образование",
+    "Можно совмещать с учёбой в университете",
+])
+def test_university_wording_for_technical_internships(audience):
+    from app.services.post_checks import rejection
+
+    text = f"Стажировка Backend. {audience}. Оставь заявку"
+    assert rejection(text) is None
+    assert rejection(text + ". Для школьников 7 класса") == "wrong_audience"
+    assert rejection(text + ". Ищем сценариста в театр") == "outside_scope"
+
+
+def test_empty_feed_filters_explain_why():
+    profile = SimpleNamespace(course=2, preferred_types=["junior_job"], preferred_job_levels=["junior"],
+                              goal="", experience="")
+    for reason, kind, courses, topic in [
+        ("course", "event", [3], "PYTHON"),
+        ("topics", "event", [2], "JAVA"),
+        ("types", "event", [2], "PYTHON"),
+        ("levels", "junior_job", [2], "PYTHON"),
+    ]:
+        card = ReviewedOpportunity(type=kind, topics=[topic], courses=courses)
+        candidate = StudentOpportunity(1, card, None, NOW, NOW + timedelta(days=1))
+        excluded = set()
+        assert not pick_students_cards([candidate], profile, {"PYTHON"}, NOW, excluded=excluded)
+        assert excluded == {reason}

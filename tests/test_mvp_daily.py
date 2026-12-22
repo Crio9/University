@@ -103,7 +103,8 @@ async def test_live_telegram_uses_model_and_keeps_only_verified_links(student, m
         frontend_id = frontend.id
     tags = {tag["code"]: tag["id"] for tag in (await client.get("/api/v1/tags")).json()}
     assert (await client.put("/api/v1/profile/student", json={"course": 3, "interest_ids": [frontend_id]})).is_success
-    assert (await client.get(DAILY)).json()["items"] == []
+    empty = (await client.get(DAILY)).json()
+    assert empty["items"] == [] and empty["empty_reason"] == "topics"
     assert (await client.put("/api/v1/profile/student", json={"course": 3, "interest_ids": [tags["BACKEND"]]})).is_success
     assert (await client.get(DAILY)).json()["items"] == [card]
     assert len(batches) == 2

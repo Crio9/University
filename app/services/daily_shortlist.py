@@ -109,5 +109,12 @@ async def read_shortlist(db, user_id):
     if not complete:
         return result | {"status": "profile_needed"}
 
-    items = pick_students_cards(CANDIDATES.validate_python(run.items), profile, topics, now)
+    excluded = set()
+    items = pick_students_cards(CANDIDATES.validate_python(run.items), profile, topics, now, excluded=excluded)
+    if not items:
+        # Explain the last filter reached by at least one candidate.
+        result["empty_reason"] = next(
+            (key for key in ("levels", "types", "topics", "course", "expired") if key in excluded),
+            "sources",
+        )
     return result | {"status": "ready", "classifier": "nvidia", "items": items}
