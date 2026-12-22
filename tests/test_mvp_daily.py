@@ -362,3 +362,35 @@ async def test_retention_preserves_source_and_legacy_rows(student):
         today, old, legacy = (await db.scalars(select(DailyShortlist).order_by(DailyShortlist.day.desc()))).all()
         assert old.items is None and old.report is None and old.sources == sources
         assert today.items and legacy.items
+
+
+@pytest.mark.asyncio
+async def test_collect_before_profile_then_rank_without_second_read(student, monkeypatch):
+    client, _ = student
+    credentials = {"email": "new@example.com", "password": "studentpassword"}
+    await client.post("/api/v1/auth/register", json=credentials | {"full_name": "Student"})
+    token = (await client.post("/api/v1/auth/login", json=credentials)).json()["access_token"]
+    client.headers["Authorization"] = "Bearer " + token
+    monkeypatch.setattr(settings, "NVIDIA_API_KEY", "fake")
+    reads = []
+
+    async def telegram(source):
+        reads.append(source.username)
+        return [TelegramMessage(source.username, 1, "Открыта регистрация на Backend хакатон для студентов вузов")]
+
+    async def model(self, prompt, data):
+        return {"items": [{"index": 0, "card": {
+            "type": "hackathon", "title": "Backend", "topics": ["BACKEND"]}}]}
+
+    monkeypatch.setattr(shortlist_collection, "read_student_source", telegram)
+    monkeypatch.setattr(NVIDIAAIProvider, "complete_json", model)
+    request = {"sources": [{"platform": "telegram", "username": "channel_a"}]}
+    assert (await client.get(DAILY)).json()["status"] == "new"
+    assert (await client.post(DAILY, json=request)).status_code == 202
+    state = (await client.get(DAILY)).json()
+    assert state["status"] == "profile_needed" and not state["items"]
+    tag = (await client.get("/api/v1/tags")).json()[0]
+    await client.put("/api/v1/profile/student", json={"course": 2, "interest_ids": [tag["id"]]})
+    assert (await client.post(DAILY, json=request)).json()["status"] == "collected"
+    assert (await client.get(DAILY)).json()["items"][0]["title"] == "Backend"
+    assert reads == ["channel_a"]

@@ -19,8 +19,8 @@ function Setup({ step, children }: { step: "sources" | "profile"; children: Reac
       <h1>Твой следующий шаг</h1>
       <p className="muted">Из выбранных источников сервис соберёт до трёх возможностей по твоему профилю.</p>
       <ol className="guide">
-        <li aria-current={step === "profile" ? "step" : undefined}>Укажи курс и интересы</li>
         <li aria-current={step === "sources" ? "step" : undefined}>Выбери источники</li>
+        <li aria-current={step === "profile" ? "step" : undefined}>Укажи курс и интересы</li>
         <li>Открой подборку</li>
       </ol>
     </aside>
@@ -65,7 +65,7 @@ function SourcesForm({ saved, aiAvailable, busy, onStart }: {
 
   return <Setup step="sources">
     <h2>Где искать?</h2>
-    <p className="muted">Найди публичный канал или группу Telegram. Подборка учитывает интересы и уровень вакансий.</p>
+    <p className="muted">Выбери до трёх публичных каналов или групп Telegram. Пока ты заполняешь анкету, мы проверим свежие публикации.</p>
     <form className="stack source-form" onSubmit={submit}>
       <div className="stack source-custom">
         <TelegramSearch selected={selected} full={!empty && rows.length >= 3} disabled={submitting} follow={follow} />
@@ -111,7 +111,7 @@ function ProfileForm({ profile, tags, busy, onSave }: {
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [manual, setManual] = useState(false);
   const [notice, setNotice] = useState("");
-  const [thinking, setThinking] = useState(false);
+  const suggest = step >= 3 && step <= 4 && !manual;
   const [last, setLast] = useState(JSON.stringify([goal, experience]));
   const total = kinds.includes("junior_job") ? 6 : 5;
   const questions = ["Что ты хочешь попробовать в ближайший месяц?",
@@ -121,38 +121,46 @@ function ProfileForm({ profile, tags, busy, onSave }: {
   function toggle<T,>(all: T[], value: T): T[] {
     return all.includes(value) ? all.filter(element => element !== value) : [...all, value];
   }
-  async function next() {
+  function next() {
     if (step === total) {
       onSave({ goal, experience, course, interest_ids: interests, preferred_types: kinds,
         preferred_job_levels: total === 6 ? levels : [], profile_complete: true });
       return;
     }
-    const key = JSON.stringify([goal, experience]);
-    if (step === 3 && last !== key) {
-      setThinking(true);
-      setSuggestions([]);
-      setNotice("");
-      try {
-        if (!profile.profile_complete && !manual) setInterests([]);
-        if (goal.trim() || experience.trim()) {
-          const result = await api<{ topics: string[]; method: string }>("/profile/suggest",
-            { method: "POST", body: { goal, experience } });
-          const ids = tags.filter(t => result.topics.includes(t.code)).map(t => t.id);
-          setSuggestions(result.topics);
-          if (!profile.profile_complete && !manual) setInterests(ids);
-          setNotice(result.method === "ai" ? "Подсказки ИИ по твоим ответам" : "Подсказки по ключевым словам");
-        }
-        setLast(key);
-      } catch {
-        setNotice("Подсказки недоступны. Выбери интересы вручную.");
-      } finally { setThinking(false); }
-    }
     setStep(step + 1);
   }
+
+  useEffect(() => {
+    const key = JSON.stringify([goal, experience]);
+    if (!suggest || last === key) return;
+    const controller = new AbortController();
+    setSuggestions([]);
+    if (!profile.profile_complete) setInterests([]);
+    if (!goal.trim() && !experience.trim()) {
+      setNotice("");
+      setLast(key);
+      return;
+    }
+    setNotice("Ищем подходящие темы. Можно выбирать уже сейчас.");
+    api<{ topics: string[] }>("/profile/suggest", {
+      method: "POST", body: { goal, experience }, signal: controller.signal,
+    }).then(result => {
+      if (controller.signal.aborted) return;
+      const matches = tags.filter(t => result.topics.includes(t.code));
+      setSuggestions(matches.map(t => t.code));
+      if (!profile.profile_complete) setInterests(matches.map(t => t.id));
+      setNotice(matches.length ? "По твоим ответам подходят" : "");
+      setLast(key);
+    }).catch(() => {
+      if (!controller.signal.aborted) setNotice("Выбери интересы вручную.");
+    });
+    return () => controller.abort();
+  }, [suggest, goal, experience, last, tags, profile.profile_complete]);
+
   const visible = tags.filter(tag => (topics[tag.code] + " " + tag.code).toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a, b) => Number(suggestions.includes(b.code)) - Number(suggestions.includes(a.code)));
   return <Setup step="profile">
-    <section className="wizard stack" aria-busy={thinking}>
+    <section className="wizard stack">
       <div className="step-track" aria-hidden="true">{questions.slice(0, total).map((question, i) =>
         <i key={question} className={i < step ? "done" : ""} />)}</div>
       <small>Шаг {step} из {total}</small>
@@ -165,14 +173,14 @@ function ProfileForm({ profile, tags, busy, onSave }: {
         <small>Можно пропустить. Ответы сохранятся в профиле и будут переданы NVIDIA для подсказок. Не указывай личные данные.</small>
       </>}
       {step === 3 && <div className="chips">{[1,2,3,4,5,6].map(year =>
-        <button key={year} className="pick" aria-pressed={course === year} disabled={thinking} onClick={() => setCourse(year)}>{year} курс</button>)}</div>}
+        <button key={year} className="pick" aria-pressed={course === year} onClick={() => setCourse(year)}>{year} курс</button>)}</div>}
       {step === 4 && <>
         {notice && <small>{notice} {suggestions.map(code => topics[code]).join(" · ")}</small>}
         <input type="search" aria-label="Поиск интересов" placeholder="Найди тему" value={query} onChange={e => setQuery(e.target.value)} />
         <strong>Выбрано {interests.length} · Нажми на тег, чтобы изменить выбор</strong>
         <div className="chips topic-cloud">{visible.map(tag =>
           <button key={tag.id} className="pick" aria-pressed={interests.includes(tag.id)}
-            onClick={() => { setManual(true); setInterests(toggle(interests, tag.id)); }}>#{topics[tag.code]}</button>)}
+            onClick={() => { setManual(true); setNotice(""); setInterests(toggle(interests, tag.id)); }}>#{topics[tag.code]}</button>)}
           {!visible.length && <small>Попробуй другое название.</small>}</div>
       </>}
       {step === 5 && <>
@@ -186,9 +194,9 @@ function ProfileForm({ profile, tags, busy, onSave }: {
           <button key={level} className="pick" aria-pressed={levels.includes(level)} onClick={() => setLevels(toggle(levels, level))}>{jobLevels[level]}</button>)}
       </div>}
       <div className="step-nav">
-        {step > 1 && <button className="button" disabled={busy || thinking} onClick={() => setStep(step - 1)}>Назад</button>}
-        <button className="button primary" disabled={busy || thinking || (step === 3 && !course) || (step === 4 && !interests.length)}
-          onClick={next}>{thinking ? "Подбираем теги…" : busy ? "Сохраняем…" : step === total ? "Сохранить интересы" : "Далее →"}</button>
+        {step > 1 && <button className="button" disabled={busy} onClick={() => setStep(step - 1)}>Назад</button>}
+        <button className="button primary" disabled={busy || (step === 3 && !course) || (step === 4 && !interests.length)}
+          onClick={next}>{busy ? "Сохраняем…" : step === total ? "Сохранить интересы" : "Далее →"}</button>
       </div>
     </section>
   </Setup>;
@@ -237,21 +245,21 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
       .then(([availableTags, state]) => {
         setTags(availableTags);
         setDaily(state);
-        setView(!state.profile_complete ? "profile" : state.status === "new" ? "sources" : "daily");
+        setView(state.status === "new" ? "sources" : state.profile_complete ? "daily" : "profile");
       })
       .catch(problem => { if (!controller.signal.aborted) setError(message(problem)); });
     return () => controller.abort();
   }, []);
 
   useEffect(() => {
-    if (daily?.status !== "collecting") return;
+    if (view !== "daily" || busy || daily?.status !== "collecting") return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       api<Daily>("/student/daily", { signal: controller.signal }).then(setDaily)
         .catch(problem => { if (!controller.signal.aborted) setError(message(problem)); });
     }, 2000);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [daily]);
+  }, [daily, view, busy]);
 
   async function run(task: () => Promise<void>) {
     setBusy(true);
@@ -261,7 +269,12 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
 
   function start(body: Collection) {
     void run(async () => {
-      await api("/student/daily", { method: "POST", body: { ...body, retry: true } });
+      const retry = daily?.status === "interrupted" || daily?.report.some(row => row.status === "error");
+      await api("/student/daily", { method: "POST", body: { ...body, retry } });
+      if (!profile.profile_complete) {
+        setView("profile");
+        return;
+      }
       setDaily(await api<Daily>("/student/daily"));
       setView("daily");
     });
@@ -273,7 +286,7 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
       setProfile(updated.profile);
       const refreshed = await api<Daily>("/student/daily");
       setDaily(refreshed);
-      setView(refreshed.status === "ready" ? "daily" : "sources");
+      setView(refreshed.status === "new" ? "sources" : "daily");
     });
   }
 
@@ -284,10 +297,12 @@ export function Student({ initialProfile, onLogout }: { initialProfile: Profile;
 
   return <>
     <Header><nav aria-label="Разделы" className="topnav">
+      {profile.profile_complete && <>
       <button className="text-button" disabled={busy || !daily} onClick={() => show("profile")}>Интересы</button>
       <button className="text-button" disabled={busy || !profile.profile_complete} onClick={() => show("sources")}>Источники</button>
       {daily && daily.status !== "new" && <button className="text-button" disabled={busy || !profile.profile_complete}
         onClick={() => void run(async () => { setDaily(await api<Daily>("/student/daily")); setView("daily"); })}>Подборка</button>}
+      </>}
       <button className="text-button" onClick={onLogout}>Выйти</button>
     </nav></Header>
     <main className="container">
