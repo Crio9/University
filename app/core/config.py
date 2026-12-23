@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=60, gt=0)
 
 
-    STUDENT_DAILY_COLLECTION_LIMIT: int = Field(default=10, ge=1, le=100)
+    STUDENT_DAILY_COLLECTION_LIMIT: int = Field(default=50, ge=1, le=100)
     STUDENT_AI_COLLECTION_TIMEOUT_SECONDS: int = Field(default=360, ge=30, le=1800)
     TELEGRAM_API_ID: str = ""
     TELEGRAM_API_HASH: str = Field(default="", repr=False)
