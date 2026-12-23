@@ -17,7 +17,7 @@ from app.services.topics import TAGS
 NOW = datetime.now(timezone.utc)
 
 
-def test_type_course_and_topics_are_required():
+def test_profile_matches_rank_first():
     profile = SimpleNamespace(course=4, preferred_types=["hackathon", "grant", "event"],
                               preferred_job_levels=[], goal="", experience="")
     def item(i, kind, courses, topic="AI_DATA"):
@@ -25,8 +25,8 @@ def test_type_course_and_topics_are_required():
                                   None, NOW, NOW + timedelta(days=1))
     candidates = [item(1, "internship", []), item(2, "event", [3]), item(3, "event", [], "LAW"),
                   item(4, "hackathon", [3, 4]), item(5, "grant", [])]
-    assert [row["id"] for row in pick_students_cards(candidates, profile, {"AI_DATA", "SECURITY"}, NOW)] == [4, 5]
-    assert not pick_students_cards(candidates[:3], profile, {"AI_DATA", "SECURITY"}, NOW)
+    assert [row["id"] for row in pick_students_cards(candidates, profile, {"AI_DATA", "SECURITY"}, NOW)] == [4, 5, 1]
+    assert pick_students_cards(candidates[:3], profile, {"AI_DATA", "SECURITY"}, NOW)
 
 
 def test_topic_evidence_and_non_tech():
@@ -48,7 +48,7 @@ def test_goal_experience_and_unknown_levels():
     cards = [item(1, "Лекция об интервью", ("junior",), "event"), item(2, "Набор", ("junior",)),
              item(3, "Участники проведут интервью с пользователями")]
     picks = pick_students_cards(cards, profile, {"USER_RESEARCH"}, NOW)
-    assert [row["id"] for row in picks] == [3, 1]
+    assert [row["id"] for row in picks] == [3, 1, 2]
     assert len(picks[0]["match_reasons"]) == 3
     profile.preferred_job_levels = []
     assert len(pick_students_cards(cards, profile, {"USER_RESEARCH"}, NOW)) == 3
@@ -177,19 +177,26 @@ def test_go_course_recognized_without_treating_study_year_as_course():
 
 
 @pytest.mark.parametrize("text", [
-    "Открыта регистрация на олимпиаду по программированию для 7–8 классов",
     "Приглашаем школьников и студентов вузов на хакатон Python",
     "Регистрация на хакатон по ML для 7-8-х классов и студентов вузов",
-    "Вакансия сценариста в театре по ИИ. Ищем студентов вузов",
-    "Ищем сценариста для театра. Вакансия для студентов вузов, нужны Python и ChatGPT",
     "Открыта вакансия Senior Python разработчика для студентов вузов",
     "Приглашаем студентов колледжа на стажировку Backend",
-    "Приглашаем студентов вузов на олимпиаду по программированию",
-    "Ищем студентов вузов. Вакансия менеджера по продажам Python курсов",
     "Открыта регистрация на хакатон по Python",
     "Приглашаем студентов вузов изучить Python",
     "Лекция про Python для студентов вузов",
     "Приглашаем студентов вузов на лекцию о праве и ИИ",
+])
+def test_broad_it_invites_reach_classifier(text):
+    from app.services.post_checks import rejection
+    assert rejection(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    "Открыта регистрация на олимпиаду по программированию для 7–8 классов",
+    "Вакансия сценариста в театре по ИИ. Ищем студентов вузов",
+    "Ищем сценариста для театра. Вакансия для студентов вузов, нужны Python и ChatGPT",
+    "Приглашаем студентов вузов на олимпиаду по программированию",
+    "Ищем студентов вузов. Вакансия менеджера по продажам Python курсов",
 ])
 @pytest.mark.asyncio
 async def test_uncertain_posts_never_reach_model(monkeypatch, text):
@@ -220,7 +227,8 @@ def test_recommender_internship_with_explicit_degree_and_application():
     assert status == "card" and result.card.courses == [2, 3, 4]
     assert set(result.card.topics) == {"ML", "AI_DATA"}
     mixed = "Студенты вузов и ссузов, зарегистрируйтесь на хакатон ML"
-    assert candidate_from_model(TelegramMessage("public", 2, mixed, NOW), card, NOW)[1] == "wrong_audience"
+    card = ModelCard(type="hackathon", title="Хакатон ML", topics=["ML"])
+    assert candidate_from_model(TelegramMessage("public", 2, mixed, NOW), card, NOW)[1] == "card"
 
 
 @pytest.mark.asyncio
@@ -275,11 +283,11 @@ def test_university_wording_for_technical_internships(audience):
 
     text = f"Стажировка Backend. {audience}. Оставь заявку"
     assert rejection(text) is None
-    assert rejection(text + ". Для школьников 7 класса") == "wrong_audience"
+    assert rejection(text + ". Для школьников 7 класса") is None
     assert rejection(text + ". Ищем сценариста в театр") == "outside_scope"
 
 
-def test_empty_feed_filters_explain_why():
+def test_partial_matches_fill_empty_feed():
     profile = SimpleNamespace(course=2, preferred_types=["junior_job"], preferred_job_levels=["junior"],
                               goal="", experience="")
     for reason, kind, courses, topic in [
@@ -291,5 +299,5 @@ def test_empty_feed_filters_explain_why():
         card = ReviewedOpportunity(type=kind, topics=[topic], courses=courses)
         candidate = StudentOpportunity(1, card, None, NOW, NOW + timedelta(days=1))
         excluded = set()
-        assert not pick_students_cards([candidate], profile, {"PYTHON"}, NOW, excluded=excluded)
-        assert excluded == {reason}
+        assert pick_students_cards([candidate], profile, {"PYTHON"}, NOW, excluded=excluded)
+        assert not excluded, reason

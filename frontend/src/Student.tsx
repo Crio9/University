@@ -8,7 +8,7 @@ import { Header } from "./Header";
 
 const telegram = (username: string): Source => ({ platform: "telegram", username });
 const offeredTypes = (Object.keys(types) as OpportunityType[]).filter(type => type !== "learning");
-const offeredLevels: JobLevel[] = ["junior", "unknown"];
+const offeredLevels = Object.keys(jobLevels) as JobLevel[];
 const emptyProfileStatus = "Выбери курс и хотя бы один интерес, чтобы получить персональную подборку.";
 type View = "loading" | "sources" | "profile" | "daily";
 type SourceRow = { username: string; id: number };
@@ -128,7 +128,7 @@ function ProfileForm({ profile, tags, busy, onSave }: {
   const questions = ["Что ты хочешь попробовать в ближайший месяц?",
     "Что ты уже делал по этой теме — хотя бы на паре или вне университета?",
     "На каком ты курсе?", "Что тебе интересно?", "Что хочешь найти?",
-    "Вакансии какого уровня тебе показывать?"];
+    "Вакансии какого уровня показывать в первую очередь?"];
   function toggle<T,>(all: T[], value: T): T[] {
     return all.includes(value) ? all.filter(element => element !== value) : [...all, value];
   }

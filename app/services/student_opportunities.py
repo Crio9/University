@@ -39,27 +39,20 @@ def pick_students_cards(candidates, profile, topics, now, *, excluded=None):
     for candidate in candidates:
         card = candidate.card
         overlap = sorted(topics.intersection(card.topics))
-        reason = None
         if candidate.expires_at < now:
-            reason = "expired"
-        elif card.courses and profile.course not in card.courses:
-            reason = "course"
-        elif not overlap:
-            reason = "topics"
-        elif profile.preferred_types and card.type not in profile.preferred_types:
-            reason = "types"
-        elif card.type == "junior_job" and levels and levels.isdisjoint(candidate.job_levels or ("unknown",)):
-            reason = "levels"
-        if reason:
             if excluded is not None:
-                excluded.add(reason)
+                excluded.add("expired")
             continue
 
         preferred = card.type in (profile.preferred_types or [])
         reasons = [f"По интересу {topic}" for topic in overlap]
         if preferred:
             reasons.append("Вы выбрали этот тип возможности")
-        score = 2 * len(overlap)
+        score = 2 * len(overlap) + int(preferred)
+        if card.courses:
+            score += 1 if profile.course in card.courses else -1
+        if card.type == "junior_job" and levels:
+            score += 1 if levels.intersection(candidate.job_levels or ("unknown",)) else -1
         if tasks & practical_tasks(card.summary):
             score += 3
             reasons.append("В программе есть практика по твоей цели")
